@@ -24,7 +24,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: moritzbrantner/3d-lab
-          ref: c8da821648d6146ad04ee3f85de18533f3639a42
+          ref: d983ae38cbb5d2c2a5397965ef5bafcf03380c9e
           path: .consumer-tools/3d-lab
           persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
