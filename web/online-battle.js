@@ -1,18 +1,12 @@
 import { BATTLE_CONTENT_FINGERPRINT, BATTLE_CONTENT_MANIFEST } from "./battle-content-manifest.mjs";
 import {
-  PEER_SEED_GRACE_MS,
-  SeedGatedStore,
+  BattleFileSharing,
+  battleContentSharingEnabled,
   createBattleContentStore,
   formatBytes,
   originFetcher,
   syncBattleContent,
-  verifiedPaths,
 } from "./online-battle-content.mjs";
-import { ContentChunkExchange } from "./vendor/multiplayer-setup-service/content-chunk-exchange.js";
-import { ContentPeerPool } from "./vendor/multiplayer-setup-service/content-peer-pool.js";
-import { ContentSeederDiscovery } from "./vendor/multiplayer-setup-service/content-seeder-discovery.js";
-import { ContentSwarmDownloader } from "./vendor/multiplayer-setup-service/content-swarm-downloader.js";
-import { sessionUploadBudget } from "./vendor/multiplayer-setup-service/content-upload-budget.js";
 import { GameCommands } from "./vendor/multiplayer-setup-service/game-commands.js";
 import { LobbySession } from "./vendor/multiplayer-setup-service/lobby-session.js";
 import {
@@ -134,13 +128,12 @@ function renderUpload() {
     contentUpload.textContent = contentSeedToggle.checked ? "On when a lobby is active" : "Off";
     return;
   }
-  if (content.gated.paused) {
-    contentUpload.textContent = `Paused for battle · ${formatBytes(content.gated.uploadedBytes)} shared`;
+  const shared = formatBytes(content.sharing?.uploadedBytes ?? 0);
+  if (content.paused) {
+    contentUpload.textContent = `Paused for battle · ${shared} shared`;
     return;
   }
-  contentUpload.textContent = content.gated.seeding
-    ? `On · ${formatBytes(content.gated.uploadedBytes)} shared with your friend`
-    : "Off";
+  contentUpload.textContent = content.sharing?.seeding ? `On · ${shared} shared with your friend` : "Off";
 }
 
 function renderPeerContent(readiness) {
@@ -151,90 +144,35 @@ function renderPeerContent(readiness) {
   contentPeer.textContent = readiness.contentReady ? "Friend ready · files verified" : "Friend is still verifying files…";
 }
 
-// Seeding is opt-in: only verified files are advertised and served, and only after the toggle.
+// Sharing is opt-in: the GameFiles provider serves only fully verified files, and only after the toggle.
 function applySeeding() {
-  if (!content) {
-    renderUpload();
-    return;
-  }
-  const paths = contentSeedToggle.checked && !content.gated.paused ? verifiedPaths(battleContentStore()) : [];
-  content.gated.seeding = paths.length > 0;
-  try {
-    if (paths.length > 0) content.discovery?.setSeederEnabled(true, { paths });
-    else content.discovery?.setSeederEnabled(false);
-  } catch {
-    // Advertisement is best-effort; the friend falls back to HTTPS.
-  }
+  if (content?.sharing) content.sharing.seeding = contentSeedToggle.checked && !content.paused;
   renderUpload();
-}
-
-function waitForSeeder(entry, path) {
-  if (entry.discovery.seedersForPath(path).length > 0) return Promise.resolve(true);
-  return new Promise((resolve) => {
-    const finish = (found) => {
-      clearTimeout(timer);
-      entry.discovery.removeEventListener("change", onChange);
-      resolve(found);
-    };
-    const onChange = () => {
-      if (entry.discovery.seedersForPath(path).length > 0) finish(true);
-    };
-    const timer = setTimeout(() => finish(false), PEER_SEED_GRACE_MS);
-    entry.discovery.addEventListener("change", onChange);
-  });
-}
-
-function downloadFromPeers(entry, path) {
-  if (!entry.swarm) return null;
-  return waitForSeeder(entry, path).then((found) => {
-    if (!found || entry.cancelled) throw new Error(`No friend shares ${path}`);
-    return entry.swarm.download(path);
-  });
 }
 
 function startBattleContent(current) {
   if (content?.session === current) return;
   stopBattleContent();
   const store = battleContentStore();
-  const entry = {
-    session: current,
-    gated: new SeedGatedStore(store),
-    cancelled: false,
-    discovery: null,
-    pool: null,
-    exchange: null,
-    swarm: null,
-  };
-  try {
-    entry.discovery = new ContentSeederDiscovery({ session: current, manifest: BATTLE_CONTENT_MANIFEST });
-    // The pool's default relay policy denies bulk content over TURN relays.
-    entry.pool = new ContentPeerPool({ session: current });
-    entry.exchange = new ContentChunkExchange({
-      transport: entry.pool,
-      manifest: BATTLE_CONTENT_MANIFEST,
-      store: entry.gated,
-    });
-    entry.swarm = new ContentSwarmDownloader({
-      manifest: BATTLE_CONTENT_MANIFEST,
-      discovery: entry.discovery,
-      peerPool: entry.pool,
-      exchange: entry.exchange,
-      store,
-    });
-  } catch {
-    // Without a content peer path the HTTPS origin still provides every file.
-    entry.swarm = null;
+  const entry = { session: current, sharing: null, cancelled: false, paused: false };
+  if (current.contentSharing) {
+    try {
+      entry.sharing = new BattleFileSharing({ session: current, store });
+      entry.sharing.addEventListener("upload", () => {
+        if (content === entry) renderUpload();
+      });
+    } catch {
+      // Without a peer file path the HTTPS origin still provides every file.
+      entry.sharing = null;
+    }
   }
-  entry.gated.onUpload = () => {
-    if (content === entry) renderUpload();
-  };
   content = entry;
   localContentReady = false;
   applySeeding();
 
   syncBattleContent({
     store,
-    downloadFromPeers: (path) => downloadFromPeers(entry, path),
+    downloadFromPeers: (path, options) => entry.sharing?.download(path, options) ?? null,
     fetchFromOrigin: originFetcher(contentBaseUrl()),
     onProgress: (progress) => {
       if (content === entry) renderContentProgress(progress);
@@ -244,7 +182,6 @@ function startBattleContent(current) {
     () => {
       if (content !== entry) return;
       localContentReady = true;
-      applySeeding();
       announceReadiness();
       updateStartGate();
     },
@@ -258,19 +195,11 @@ function startBattleContent(current) {
   );
 }
 
+// Gameplay outranks asset distribution: file requests and serving stop before the battle begins.
 function pauseBulkContent() {
   if (!content) return;
-  content.gated.paused = true;
-  content.gated.seeding = false;
-  sessionUploadBudget(content.session).setPaused(true);
-  content.swarm?.close();
-  content.exchange?.close();
-  try {
-    content.discovery?.setSeederEnabled(false);
-  } catch {
-    // The battle is starting; a stale advertisement only leads to rejected requests.
-  }
-  content.pool?.close();
+  content.paused = true;
+  content.sharing?.close();
   renderUpload();
 }
 
@@ -280,10 +209,7 @@ function stopBattleContent() {
   localContentReady = false;
   if (entry) {
     entry.cancelled = true;
-    entry.swarm?.close();
-    entry.exchange?.close();
-    entry.discovery?.close();
-    entry.pool?.close();
+    entry.sharing?.close();
   }
   contentBox.dataset.state = "idle";
   contentLocal.textContent = "Checked when a lobby opens";
@@ -607,7 +533,7 @@ function createSession() {
   const current = new LobbySession({
     apiBase: setupApiBase(),
     topology: "mesh",
-    contentSharing: true,
+    contentSharing: battleContentSharingEnabled(),
     iceServers: configuredIceServers("iceServers"),
     turnIceServers: configuredIceServers("turnIceServers"),
   });

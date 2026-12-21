@@ -4,8 +4,8 @@ These browser files are copied without modification from `moritzbrantner/multipl
 
 - `lobby-session.js`, `resilient-lobby-session.js` — lobby identity, signaling, WebRTC recovery
 - `game-commands.js` — reliable game command channel
+- `game-files.js`, `content-transfer.js` — manifest-authorized file requests (`GameFiles.requestFile` / `provide`) over the session content channel
 - `content-verification.js`, `verified-chunk-store.js`, `persistent-verified-chunk-store.js` — trusted manifest checks and the release-scoped verified cache
-- `content-seeder-discovery.js`, `content-peer-pool.js`, `content-upload-budget.js`, `content-chunk-exchange.js`, `content-swarm-downloader.js` — opt-in peer content sharing
 
 The Git blob of every file is asserted in `web-tests/online-battle-readiness.test.mjs`.
 
