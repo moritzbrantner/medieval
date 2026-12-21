@@ -6,7 +6,10 @@ use medieval_core::{
     TacticalBattle, TacticalBattleState, TacticalGroundCover, TacticalTerrainCell,
     TacticalTerrainProfile, TacticalUnit, UnitKind,
 };
-use medieval_renderer::{BattleRenderSnapshot, GpuBattleRenderer};
+use medieval_renderer::{
+    AtmosphereFixture, AtmospherePackage, AtmosphereProfile, BattleRenderSnapshot,
+    GpuBattleRenderer,
+};
 use serde::{Deserialize, Serialize};
 use wasm_bindgen::{JsCast, prelude::*};
 use web_sys::HtmlCanvasElement;
@@ -198,6 +201,10 @@ struct SandboxStatus {
     deployment_zones: [DeploymentZone; 2],
     battlefield_location: BattlefieldLocation,
     terrain_profile: TacticalTerrainProfile,
+    /// Renderer-owned presentation profile; gameplay-neutral.
+    atmosphere: AtmosphereFixture,
+    /// Whether a scenario override replaces the battlefield default.
+    atmosphere_overridden: bool,
     forest_cells: Vec<TacticalTerrainCell>,
     river_cells: Vec<TacticalTerrainCell>,
     river_crossing_cells: Vec<TacticalTerrainCell>,
@@ -339,6 +346,8 @@ struct BrowserSandbox {
     speed: SimulationSpeed,
     initial_army: SandboxArmySelection,
     initial_campaign_seed: Option<medieval_core::TacticalBattleSeed>,
+    /// Scenario atmosphere override; `None` presents the battlefield default.
+    atmosphere_override: Option<&'static AtmosphereProfile>,
 }
 
 impl BrowserSandbox {
@@ -406,6 +415,7 @@ impl BrowserSandbox {
             speed: SimulationSpeed::default(),
             initial_army,
             initial_campaign_seed: campaign_seed,
+            atmosphere_override: None,
         };
         sandbox.render()?;
         Ok(sandbox)
@@ -625,7 +635,11 @@ impl BrowserSandbox {
     }
 
     fn snapshot(&self) -> BattleRenderSnapshot {
-        BattleRenderSnapshot::capture(&self.battle, &self.controls.render_view(&self.battle))
+        let mut view = self.controls.render_view(&self.battle);
+        if let Some(profile) = self.atmosphere_override {
+            view = view.with_atmosphere(profile);
+        }
+        BattleRenderSnapshot::capture(&self.battle, &view)
     }
 
     fn outcome(&self) -> Option<&'static str> {
@@ -747,6 +761,8 @@ impl BrowserSandbox {
             deployment_zones: self.battle.deployment_zones(),
             battlefield_location: terrain.location(),
             terrain_profile: terrain.profile(),
+            atmosphere: AtmosphereFixture::of(snapshot.atmosphere),
+            atmosphere_overridden: self.atmosphere_override.is_some(),
             forest_cells: terrain.forest_cells().to_vec(),
             river_cells: terrain.river_cells().to_vec(),
             river_crossing_cells: terrain.river_crossing_cells().to_vec(),
@@ -1386,6 +1402,26 @@ pub fn battle_sandbox_set_location(location: &str) -> Result<String, JsValue> {
     let location = parse_location(location)?;
     with_sandbox(|sandbox| {
         sandbox.reset_at_location(location)?;
+        sandbox.status_json()
+    })
+}
+
+/// Selects a packaged atmosphere profile for the current scenario, or the
+/// battlefield location's default for `"auto"`. Presentation only: the battle
+/// is neither reset nor changed.
+#[wasm_bindgen]
+pub fn battle_sandbox_set_atmosphere(profile_id: &str) -> Result<String, JsValue> {
+    let profile = match profile_id {
+        "auto" => None,
+        id => Some(
+            AtmospherePackage::packaged()
+                .profile(id)
+                .ok_or_else(|| js_error(format!("unknown atmosphere profile {id}")))?,
+        ),
+    };
+    with_sandbox(|sandbox| {
+        sandbox.atmosphere_override = profile;
+        sandbox.render()?;
         sandbox.status_json()
     })
 }

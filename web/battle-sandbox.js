@@ -8,6 +8,7 @@ import init, {
   battle_sandbox_quote_army,
   battle_sandbox_reset,
   battle_sandbox_set_formation,
+  battle_sandbox_set_atmosphere,
   battle_sandbox_set_location,
   battle_sandbox_set_paused,
   battle_sandbox_set_speed,
@@ -42,6 +43,7 @@ const startBattleButton = document.querySelector("#start-sandbox-battle");
 const deploymentPanel = document.querySelector("#deployment-panel");
 const startDeployedButton = document.querySelector("#start-deployed-battle");
 const locationSelect = document.querySelector("#battle-location");
+const atmosphereSelect = document.querySelector("#battle-atmosphere");
 const battleSides = document.querySelector("#battle-sides");
 const playerSideText = battleSides.querySelector('[data-field="player-side"]');
 const opponentSideText = battleSides.querySelector('[data-field="opponent-side"]');
@@ -57,6 +59,10 @@ const controlGroupsEmpty = document.querySelector("#control-groups-empty");
 const battleLocations = new Set(["mountainPass", "forestClearing", "riverFord"]);
 const requestedLocation = new URLSearchParams(window.location.search).get("location");
 if (battleLocations.has(requestedLocation)) locationSelect.value = requestedLocation;
+// Presentation-only weather and lighting; "auto" follows the battlefield.
+const atmosphereProfiles = new Set([...atmosphereSelect.options].map((option) => option.value));
+const requestedAtmosphere = new URLSearchParams(window.location.search).get("atmosphere");
+if (atmosphereProfiles.has(requestedAtmosphere)) atmosphereSelect.value = requestedAtmosphere;
 
 let currentStatus;
 const controlsE2E = new URLSearchParams(window.location.search).has("e2e-controls");
@@ -180,7 +186,7 @@ async function beginBattle() {
       locationSelect.value,
     );
     battleStarted = true;
-    renderStatus(status);
+    renderStatus(withSelectedAtmosphere(status));
     canvas.focus();
     animationActive = true;
     if (controlsE2E) {
@@ -212,7 +218,7 @@ async function beginCampaignBattle(seed) {
   try {
     const status = await battle_sandbox_start_campaign(canvas.id, JSON.stringify(seed));
     battleStarted = true;
-    renderStatus(status);
+    renderStatus(withSelectedAtmosphere(status));
     canvas.focus();
     animationActive = true;
     await battleInputBindings.ready;
@@ -461,6 +467,7 @@ function renderStatus(rawStatus) {
     ? `Selected: ${currentStatus.selectedUnits.map(readableUnitName).join(", ")}`
     : "No units selected.";
   locationSelect.value = currentStatus.battlefieldLocation;
+  atmosphereSelect.value = currentStatus.atmosphereOverridden ? currentStatus.atmosphere.profileId : "auto";
   pauseButton.textContent = currentStatus.paused && !currentStatus.outcome ? "Resume" : "Pause";
   pauseButton.disabled = Boolean(currentStatus.outcome) || deploying;
   withdrawButton.disabled = !currentStatus.canWithdraw;
@@ -696,6 +703,25 @@ locationSelect.addEventListener("change", () => {
     reportError(error);
   }
 });
+atmosphereSelect.addEventListener("change", () => {
+  if (!currentStatus || !atmosphereProfiles.has(atmosphereSelect.value)) return;
+  clearError();
+  try {
+    renderStatus(battle_sandbox_set_atmosphere(atmosphereSelect.value));
+    const url = new URL(window.location.href);
+    if (atmosphereSelect.value === "auto") url.searchParams.delete("atmosphere");
+    else url.searchParams.set("atmosphere", atmosphereSelect.value);
+    history.replaceState(null, "", url);
+    canvas.focus();
+  } catch (error) {
+    reportError(error);
+  }
+});
+
+/** Applies a scenario weather choice made before the battle started. */
+function withSelectedAtmosphere(status) {
+  return atmosphereSelect.value === "auto" ? status : battle_sandbox_set_atmosphere(atmosphereSelect.value);
+}
 window.addEventListener("resize", syncCanvasSize);
 
 async function start() {

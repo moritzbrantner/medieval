@@ -8,9 +8,9 @@ use medieval_core::{
 use wgpu::util::DeviceExt;
 
 use crate::{
-    BattleRenderSnapshot, Camera3d, RenderSiegeArea, RenderSiegeCapture, RenderSiegeEngine,
-    RenderSiegeTower, RenderUnitInstance, TerrainMesh, TerrainVertex, VegetationLayer,
-    VegetationStats,
+    AtmospherePackage, AtmosphereProfile, BattleRenderSnapshot, Camera3d, RenderSiegeArea,
+    RenderSiegeCapture, RenderSiegeEngine, RenderSiegeTower, RenderUnitInstance, TerrainMesh,
+    TerrainVertex, VegetationLayer, VegetationStats,
     character_assets::{CavalryPackage, CharacterAssetPack, CharacterMeshAsset, CharacterVertex},
     heraldry::{HeraldryPackage, side_index},
     soldier_motion::{
@@ -44,6 +44,7 @@ const WATER_MATERIAL: f32 = 6.0;
 const FORD_MATERIAL: f32 = 7.0;
 const WOOD_MATERIAL: f32 = 17.0;
 const ROAD_MATERIAL: f32 = 19.0;
+const RAIN_MATERIAL: f32 = 20.0;
 const SIEGE_WALL_HEIGHT_MM: f32 = 3_600.0;
 const SIEGE_GATE_OPEN_HEIGHT_MM: f32 = 220.0;
 const SIEGE_TOWER_HEIGHT_MM: f32 = 5_000.0;
@@ -776,6 +777,8 @@ pub struct GpuBattleRenderer {
     terrain_batch: TerrainGpuBatch,
     camera_buffer: wgpu::Buffer,
     _palette_buffer: wgpu::Buffer,
+    atmosphere_buffer: wgpu::Buffer,
+    atmosphere: &'static AtmosphereProfile,
     camera_bind_group: wgpu::BindGroup,
     instance_buffer: wgpu::Buffer,
     instance_capacity: usize,
@@ -810,7 +813,9 @@ impl GpuBattleRenderer {
             entries: &[
                 wgpu::BindGroupLayoutEntry {
                     binding: 0,
-                    visibility: wgpu::ShaderStages::VERTEX,
+                    // Fragments read the eye for fog and the view basis for
+                    // the sky.
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
                     ty: wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Uniform,
                         has_dynamic_offset: false,
@@ -820,6 +825,16 @@ impl GpuBattleRenderer {
                 },
                 wgpu::BindGroupLayoutEntry {
                     binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
                     visibility: wgpu::ShaderStages::FRAGMENT,
                     ty: wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Uniform,
@@ -849,8 +864,14 @@ impl GpuBattleRenderer {
             contents: bytemuck::bytes_of(&assets.palette),
             usage: wgpu::BufferUsages::UNIFORM,
         });
+        let atmosphere = AtmospherePackage::packaged().default_for(terrain.location());
+        let atmosphere_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Medieval battlefield atmosphere uniform"),
+            contents: bytemuck::bytes_of(&atmosphere.uniform()),
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        });
         let camera_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("Medieval 3D tactical camera and palette bind group"),
+            label: Some("Medieval 3D tactical camera, palette and atmosphere bind group"),
             layout: &camera_layout,
             entries: &[
                 wgpu::BindGroupEntry {
@@ -860,6 +881,10 @@ impl GpuBattleRenderer {
                 wgpu::BindGroupEntry {
                     binding: 1,
                     resource: palette_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: atmosphere_buffer.as_entire_binding(),
                 },
             ],
         });
@@ -916,6 +941,8 @@ impl GpuBattleRenderer {
             terrain_batch: TerrainGpuBatch::new(device),
             camera_buffer,
             _palette_buffer: palette_buffer,
+            atmosphere_buffer,
+            atmosphere,
             camera_bind_group,
             instance_buffer,
             instance_capacity: INITIAL_INSTANCE_CAPACITY,
@@ -992,6 +1019,14 @@ impl GpuBattleRenderer {
         self.camera = snapshot.camera;
         self.battlefield = snapshot.battlefield;
         self.terrain = snapshot.terrain;
+        if !std::ptr::eq(self.atmosphere, snapshot.atmosphere) {
+            self.atmosphere = snapshot.atmosphere;
+            queue.write_buffer(
+                &self.atmosphere_buffer,
+                0,
+                bytemuck::bytes_of(&self.atmosphere.uniform()),
+            );
+        }
         self.queue = Some(queue.clone());
     }
 
@@ -1103,6 +1138,12 @@ impl GpuBattleRenderer {
         self.vegetation_stats
     }
 
+    /// The atmosphere profile of the last uploaded snapshot.
+    #[must_use]
+    pub const fn atmosphere(&self) -> &'static AtmosphereProfile {
+        self.atmosphere
+    }
+
     #[must_use]
     pub const fn instance_count(&self) -> u32 {
         self.instance_count
@@ -1185,7 +1226,8 @@ fn gpu_instances(
             + river_capacity
             + siege_capacity
             + soldier_capacity
-            + 2 * snapshot.units.len(),
+            + 2 * snapshot.units.len()
+            + snapshot.atmosphere.precipitation_streaks() as usize,
     );
     world.push(GpuWorldInstance::landscape_apron(snapshot.battlefield));
     for cell in &snapshot.river_cells {
@@ -1369,6 +1411,19 @@ fn gpu_instances(
             },
         ));
     }
+
+    // Weather particles: renderer-owned presentation streaks around the
+    // camera target, animated by the battle tick. No core rule sees them.
+    world.extend(
+        snapshot
+            .atmosphere
+            .precipitation_streak_boxes(snapshot.camera, snapshot.tick)
+            .map(|(center, half_extent)| GpuWorldInstance {
+                center_material: [center[0], center[1], center[2], RAIN_MATERIAL],
+                half_extent_routed: [half_extent[0], half_extent[1], half_extent[2], 0.0],
+                visual: [0.0; 4],
+            }),
+    );
 
     GpuSceneInstances {
         world,
@@ -2230,6 +2285,47 @@ mod tests {
                 .center_material[3],
             7.0
         );
+    }
+
+    #[test]
+    fn rain_profile_adds_presentation_streaks_only() {
+        let battlefield = FlatBattlefield::new(100_000, 100_000);
+        let battle = TacticalBattle::new(
+            battlefield,
+            vec![TacticalUnit::new(
+                "attacker",
+                BattleSide::Attacker,
+                1,
+                BattlePoint::new(10_000, 10_000),
+                Formation::Line { files: 1 },
+                1_000,
+            )],
+        )
+        .unwrap();
+        let view = RenderViewState::fit(battlefield);
+        let clear = BattleRenderSnapshot::capture(
+            &battle,
+            &view
+                .clone()
+                .with_atmosphere(AtmospherePackage::packaged().profile("clear").unwrap()),
+        );
+        let rain_profile = AtmospherePackage::packaged().profile("rain").unwrap();
+        let rain = BattleRenderSnapshot::capture(&battle, &view.with_atmosphere(rain_profile));
+        let heraldry = test_heraldry();
+        let clear_world = test_instances(&clear, &heraldry).world;
+        let rain_world = test_instances(&rain, &heraldry).world;
+        let streaks = rain_world
+            .iter()
+            .filter(|instance| instance.center_material[3] == RAIN_MATERIAL)
+            .count();
+        assert_eq!(streaks, rain_profile.precipitation_streaks() as usize);
+        assert!(
+            !clear_world
+                .iter()
+                .any(|instance| instance.center_material[3] == RAIN_MATERIAL)
+        );
+        // Everything else is identical: weather adds particles, nothing more.
+        assert_eq!(&rain_world[..clear_world.len()], clear_world.as_slice());
     }
 
     #[test]

@@ -790,6 +790,15 @@ mod tests {
     }
 
     #[test]
+    fn native_preview_presents_the_battlefield_default_atmosphere() {
+        let package = medieval_renderer::AtmospherePackage::packaged();
+        for location in BattlefieldLocation::ALL {
+            let snapshot = sample_session(location).snapshot();
+            assert_eq!(snapshot.atmosphere, package.default_for(location));
+        }
+    }
+
+    #[test]
     fn native_session_reprojects_changed_rust_control_state() {
         let mut session = sample_session(BattlefieldLocation::MountainPass);
         let battle_before = session.battle.clone();

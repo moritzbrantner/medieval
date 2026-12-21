@@ -6,7 +6,7 @@ use medieval_core::{
     TacticalTerrainCell, UnitKind,
 };
 
-use crate::{Camera3d, terrain::terrain_height_mm};
+use crate::{AtmospherePackage, AtmosphereProfile, Camera3d, terrain::terrain_height_mm};
 
 const SOLDIER_SPACING_MM: f32 = 900.0;
 const SOLDIER_CENTER_Y_MM: f32 = 900.0;
@@ -16,6 +16,8 @@ pub struct RenderViewState {
     pub camera: Camera3d,
     selected_units: BTreeSet<String>,
     order_preview_units: BTreeSet<String>,
+    /// Scenario override of the battlefield's default atmosphere profile.
+    atmosphere: Option<&'static AtmosphereProfile>,
 }
 
 impl RenderViewState {
@@ -25,7 +27,16 @@ impl RenderViewState {
             camera: Camera3d::fit(battlefield),
             selected_units: BTreeSet::new(),
             order_preview_units: BTreeSet::new(),
+            atmosphere: None,
         }
+    }
+
+    /// Presents `profile` instead of the battlefield location's default.
+    /// Presentation only: the battle is unaffected.
+    #[must_use]
+    pub const fn with_atmosphere(mut self, profile: &'static AtmosphereProfile) -> Self {
+        self.atmosphere = Some(profile);
+        self
     }
 
     #[must_use]
@@ -252,6 +263,9 @@ pub struct BattleRenderSnapshot {
     /// presentation. Display only: the renderer never infers allegiance from it.
     pub side_presentation: [Option<FactionPresentation>; 2],
     pub camera: Camera3d,
+    /// Renderer-owned lighting, sky, fog and precipitation presentation.
+    /// Never read by core rules.
+    pub atmosphere: &'static AtmosphereProfile,
     pub units: Vec<RenderUnitInstance>,
 }
 
@@ -365,6 +379,9 @@ impl BattleRenderSnapshot {
                     .cloned()
             }),
             camera: view.camera,
+            atmosphere: view
+                .atmosphere
+                .unwrap_or_else(|| AtmospherePackage::packaged().default_for(terrain.location())),
             units,
         }
     }

@@ -1,3 +1,4 @@
+mod atmosphere;
 mod camera;
 mod character_assets;
 mod gpu;
@@ -6,6 +7,7 @@ mod scene;
 mod soldier_motion;
 mod terrain;
 
+pub use atmosphere::{AtmosphereFixture, AtmospherePackage, AtmosphereProfile, PrecipitationKind};
 pub use camera::{Camera3d, ViewportRay};
 pub use character_assets::CavalryPackage;
 pub use gpu::GpuBattleRenderer;

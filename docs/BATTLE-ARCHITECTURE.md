@@ -753,6 +753,31 @@ medium, fit and zoomed-out views. Representative output on a 100 × 80 m field:
 The all-forest row is a stress case beyond any shipped location. Timing is
 advisory; instance counts are the budget evidence.
 
+### Lighting and weather profiles
+
+`crates/medieval-renderer/assets/atmosphere/atmosphere.json` defines the
+renderer-owned atmosphere profiles `clear`, `overcast`, `rain`, `dawn` and
+`dusk`: sun direction, colour and intensity, ambient light, sky gradient and
+sun glow, distance fog, and optional rain particles. `medieval-core` never sees
+a profile, so weather is gameplay-neutral; any future weather rule needs its
+own core issue.
+
+Each battlefield location names a default profile in the manifest (Mountain
+Pass `clear`, Forest Clearing `overcast`, River Ford `dawn`). A scenario
+overrides it with `RenderViewState::with_atmosphere`; the browser sandbox
+exposes this as the "Weather & light" selector and `?atmosphere=<id>`, and
+reports the active profile as `status().atmosphere`. Rain draws 900 streaks
+around the camera target whose positions depend only on the profile, camera
+and battle tick.
+
+`AtmospherePackage::fixtures()` is the deterministic visual fixture metadata,
+checked in at `crates/medieval-renderer/tests/fixtures/atmosphere-fixtures.json`.
+Regenerate it after editing the manifest with
+`cargo run -p medieval-renderer --example atmosphere_fixtures`.
+`e2e/terrain-presentation.spec.mjs` covers every profile in the browser with
+screenshots and confirms ticks and units are unchanged; the native preview test
+checks each location's default.
+
 ### Group movement and queued attack-move
 
 `GroupMovementOrder` uses the selected units' integer centroid as its destination
