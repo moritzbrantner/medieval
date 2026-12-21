@@ -117,6 +117,7 @@ impl CampaignState {
                 .find(|province| &province.id == province_id)
                 .ok_or(CampaignError::TacticalResultMismatch)?;
             province.owner = result.seed.attacker.faction_id.clone();
+            province.tax_policy = crate::TaxPolicy::default();
             let queued = next.recruitment_queue.len();
             next.recruitment_queue.retain(|order| {
                 !(order.province_id == *province_id

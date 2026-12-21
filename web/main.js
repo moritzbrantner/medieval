@@ -42,6 +42,7 @@ let legalDestinationIds = [];
 let recruitmentOptions = [];
 let recruitmentProvinceId;
 let settlementOption;
+let taxation;
 let construction;
 let recruitmentRequestId = 0;
 let pendingSiegeKey;
@@ -233,6 +234,67 @@ function renderSettlement(province) {
   detail.append(section);
 }
 
+function signed(value) {
+  return value > 0 ? `+${value}` : `${value}`;
+}
+
+function renderTaxation(province) {
+  const section = document.createElement("section");
+  section.className = "recruitment taxation";
+
+  const eyebrow = document.createElement("p");
+  eyebrow.className = "eyebrow";
+  eyebrow.textContent = "Taxation";
+  section.append(eyebrow);
+
+  if (recruitmentProvinceId !== province.id || !taxation) {
+    const loading = document.createElement("p");
+    loading.className = "settlement-note";
+    loading.textContent = campaignWinner
+      ? "The campaign is complete; tax policy is final."
+      : "Loading Rust taxation state…";
+    section.append(loading);
+    detail.append(section);
+    return;
+  }
+
+  const { current, income } = taxation;
+  const summary = document.createElement("p");
+  summary.className = "settlement-note";
+  summary.textContent = `${current.label} · ${income.income} gold per turn (${income.incomePercent}% of ${income.untaxed}) · ${signed(current.publicOrder)} public order`;
+  section.append(summary);
+
+  const breakdown = document.createElement("p");
+  breakdown.className = "settlement-note";
+  breakdown.textContent = `Untaxed: wealth ${income.wealthIncome} + settlement ${income.settlementBonus} + buildings ${income.buildingBonus}`;
+  section.append(breakdown);
+
+  const options = document.createElement("div");
+  options.className = "recruitment-options";
+  for (const option of taxation.options) {
+    const row = document.createElement("div");
+    row.className = "recruitment-option";
+    const button = document.createElement("button");
+    button.type = "button";
+    button.disabled = campaignBusy || option.selected || !taxation.available;
+    button.setAttribute("aria-pressed", String(option.selected));
+    button.textContent = `${option.spec.label} · ${option.projectedIncome} gold (${signed(option.incomeChange)}) · ${signed(option.spec.publicOrder)} public order`;
+    button.addEventListener("click", () => setTaxPolicy(province.id, option.spec.policy));
+    row.append(button);
+    options.append(row);
+  }
+  section.append(options);
+
+  if (taxation.reason) {
+    const reason = document.createElement("p");
+    reason.className = "settlement-note";
+    reason.textContent = taxation.reason;
+    section.append(reason);
+  }
+
+  detail.append(section);
+}
+
 function renderBuildings(province) {
   const section = document.createElement("section");
   section.className = "recruitment buildings";
@@ -356,6 +418,7 @@ function renderProvinceDetail() {
   }
 
   renderSettlement(province);
+  renderTaxation(province);
   renderBuildings(province);
   renderRecruitment(province);
 }
@@ -606,16 +669,18 @@ async function refreshRecruitmentOptions() {
     recruitmentOptions = [];
     recruitmentProvinceId = undefined;
     settlementOption = undefined;
+    taxation = undefined;
     construction = undefined;
     return;
   }
 
   const requestedProvinceId = selectedProvinceId;
-  const [options, settlement, buildings] = await Promise.all([
+  const [options, settlement, taxes, buildings] = await Promise.all([
     invoke("recruitment_options", {
       provinceId: requestedProvinceId,
     }),
     invoke("settlement_upgrade_option", { provinceId: requestedProvinceId }),
+    invoke("province_taxation", { provinceId: requestedProvinceId }),
     invoke("construction_options", { provinceId: requestedProvinceId }),
   ]);
   if (
@@ -627,6 +692,7 @@ async function refreshRecruitmentOptions() {
 
   recruitmentOptions = options;
   settlementOption = settlement;
+  taxation = taxes;
   construction = buildings;
   recruitmentProvinceId = requestedProvinceId;
 }
@@ -729,6 +795,23 @@ async function queueSettlementUpgrade(provinceId) {
   errorBox.hidden = true;
   try {
     campaign = await invoke("queue_settlement_upgrade", { provinceId });
+    await refreshCampaignWinner();
+    await refreshRecruitmentOptions();
+    renderCampaign();
+  } catch (error) {
+    reportError(error);
+  } finally {
+    setCampaignBusy(false);
+  }
+}
+
+async function setTaxPolicy(provinceId, policy) {
+  if (!invoke || campaignWinner || campaignBusy) return;
+
+  setCampaignBusy(true);
+  errorBox.hidden = true;
+  try {
+    campaign = await invoke("set_tax_policy", { provinceId, policy });
     await refreshCampaignWinner();
     await refreshRecruitmentOptions();
     renderCampaign();

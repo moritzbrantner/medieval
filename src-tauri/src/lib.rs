@@ -9,6 +9,7 @@ use medieval_core::{
     SettlementUpgradeOption, TacticalBattleResult, TacticalBattleSeed, UnitKind,
     new_campaign as fresh_campaign,
 };
+use medieval_core::{ProvinceTaxation, TaxPolicy};
 use tauri::{AppHandle, Manager, State};
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -323,6 +324,34 @@ fn queue_settlement_upgrade(
 }
 
 #[tauri::command]
+fn province_taxation(
+    state: State<'_, GameState>,
+    province_id: String,
+) -> Result<ProvinceTaxation, String> {
+    let session = lock_session(&state)?;
+    ensure_campaign_running(&session)?;
+    session
+        .campaign
+        .province_taxation(&province_id)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn set_tax_policy(
+    state: State<'_, GameState>,
+    province_id: String,
+    policy: TaxPolicy,
+) -> Result<CampaignState, String> {
+    let mut session = lock_session(&state)?;
+    ensure_campaign_running(&session)?;
+    session
+        .campaign
+        .set_tax_policy(&province_id, policy)
+        .map_err(|error| error.to_string())?;
+    Ok(session.campaign.clone())
+}
+
+#[tauri::command]
 fn construction_options(
     state: State<'_, GameState>,
     province_id: String,
@@ -498,6 +527,8 @@ pub fn run() {
             queue_recruitment,
             settlement_upgrade_option,
             queue_settlement_upgrade,
+            province_taxation,
+            set_tax_policy,
             construction_options,
             queue_construction,
             resolve_pending_battle,

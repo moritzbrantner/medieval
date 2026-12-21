@@ -84,3 +84,16 @@ test("siege presentation follows the Rust battle seed, not province fields", () 
   assert.match(script, /invoke\("start_new_campaign"[^\n]*\n\s*resetPendingSiegeProfile\(\);/);
   assert.doesNotMatch(script, /Walls[^\n]*siege|palisadeV1|stoneWallsV1/);
 });
+
+test("tax policy, income breakdown, and projections come from Rust", () => {
+  assert.match(script, /invoke\("province_taxation", \{ provinceId: requestedProvinceId \}\)/);
+  assert.match(script, /invoke\("set_tax_policy", \{ provinceId, policy \}\)/);
+  assert.match(script, /button\.disabled = campaignBusy \|\| option\.selected \|\| !taxation\.available/);
+  assert.match(script, /reason\.textContent = taxation\.reason/);
+  assert.match(script, /option\.projectedIncome/);
+  assert.match(script, /option\.incomeChange/);
+  assert.match(script, /option\.spec\.publicOrder/);
+  assert.match(script, /income\.wealthIncome/);
+  assert.doesNotMatch(script, /taxPolicy\s*=(?!=)|incomePercent\s*[-+*\/]?=(?!=)|projectedIncome\s*[-+*\/]?=(?!=)/);
+  assert.doesNotMatch(script, /\*\s*income\.incomePercent|incomePercent\s*\/\s*100/);
+});
