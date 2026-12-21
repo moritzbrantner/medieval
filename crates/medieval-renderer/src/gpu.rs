@@ -12,8 +12,9 @@ use crate::{
     RenderSiegeTower, TerrainMesh, TerrainVertex,
     character_assets::{CharacterAssetPack, CharacterMeshAsset, CharacterVertex},
     soldier_motion::{
-        PosePaletteUniform, SoldierPresentation, SoldierRig, present_soldier, soldier_phase,
-        unit_gait,
+        AnimationState, POSE_PALETTE_BLOCKS, PosePaletteUniform, SoldierPresentation, SoldierRig,
+        combat_stance, engagement_approach, fallen_soldiers, present_soldier, soldier_animation,
+        unit_animation,
     },
     terrain::{
         TERRAIN_GRID_SIZE, terrain_cell_bounds_mm, terrain_cell_height_mm, terrain_height_mm,
@@ -428,7 +429,7 @@ struct CharacterGpuBatch {
     instance_buffer: wgpu::Buffer,
     instance_capacity: usize,
     instance_count: u32,
-    _pose_buffer: wgpu::Buffer,
+    _pose_buffers: [wgpu::Buffer; POSE_PALETTE_BLOCKS],
     pose_bind_group: wgpu::BindGroup,
 }
 
@@ -437,7 +438,7 @@ impl CharacterGpuBatch {
         device: &wgpu::Device,
         label: &str,
         vertices: &[CharacterVertex],
-        pose_palette: &PosePaletteUniform,
+        pose_palette: &[PosePaletteUniform; POSE_PALETTE_BLOCKS],
         pose_layout: &wgpu::BindGroupLayout,
     ) -> Self {
         let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -445,21 +446,25 @@ impl CharacterGpuBatch {
             contents: bytemuck::cast_slice(vertices),
             usage: wgpu::BufferUsages::VERTEX,
         });
-        let pose_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("Medieval character locomotion pose palette"),
-            contents: bytemuck::bytes_of(pose_palette),
-            usage: wgpu::BufferUsages::UNIFORM,
+        let pose_buffers = pose_palette.each_ref().map(|block| {
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("Medieval character animation pose palette"),
+                contents: bytemuck::bytes_of(block),
+                usage: wgpu::BufferUsages::UNIFORM,
+            })
         });
+        let pose_entries: [wgpu::BindGroupEntry; POSE_PALETTE_BLOCKS] =
+            std::array::from_fn(|block| wgpu::BindGroupEntry {
+                binding: block as u32,
+                resource: pose_buffers[block].as_entire_binding(),
+            });
         let pose_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("Medieval character locomotion pose bind group"),
+            label: Some("Medieval character animation pose bind group"),
             layout: pose_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: pose_buffer.as_entire_binding(),
-            }],
+            entries: &pose_entries,
         });
         Self {
-            _pose_buffer: pose_buffer,
+            _pose_buffers: pose_buffers,
             pose_bind_group,
             vertex_buffer,
             vertex_count: u32::try_from(vertices.len())
@@ -681,10 +686,9 @@ impl GpuBattleRenderer {
         let instance_buffer = create_world_instance_buffer(device, INITIAL_INSTANCE_CAPACITY);
         let sky_pipeline = create_sky_pipeline(device, target_format, &pipeline_layout, &shader);
         let pipeline = create_world_pipeline(device, target_format, &pipeline_layout, &shader);
-        let pose_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("Medieval character locomotion pose layout"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
+        let pose_layout_entries: [wgpu::BindGroupLayoutEntry; POSE_PALETTE_BLOCKS] =
+            std::array::from_fn(|block| wgpu::BindGroupLayoutEntry {
+                binding: block as u32,
                 visibility: wgpu::ShaderStages::VERTEX,
                 ty: wgpu::BindingType::Buffer {
                     ty: wgpu::BufferBindingType::Uniform,
@@ -692,7 +696,10 @@ impl GpuBattleRenderer {
                     min_binding_size: None,
                 },
                 count: None,
-            }],
+            });
+        let pose_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("Medieval character animation pose layout"),
+            entries: &pose_layout_entries,
         });
         let character_pipeline_layout =
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -1059,25 +1066,54 @@ fn gpu_instances(snapshot: &BattleRenderSnapshot, rigs: &[SoldierRig; 3]) -> Gpu
             Some(UnitKind::Knights) => 2,
             Some(UnitKind::Levy | UnitKind::Spearmen) | None => 0,
         };
-        let gait = unit_gait(unit);
+        // Stances follow core engagement targets; a unit still closing on its
+        // target marches toward it instead.
+        let targeted = snapshot.units.iter().any(|enemy| {
+            enemy.side != unit.side
+                && enemy.engagement_target.as_deref() == Some(&unit.unit_id)
+                && engagement_approach(enemy, unit).is_none()
+        });
+        let approach = unit.engagement_target.as_deref().and_then(|target_id| {
+            snapshot
+                .units
+                .iter()
+                .find(|target| target.unit_id == target_id)
+                .and_then(|target| engagement_approach(unit, target))
+        });
+        let animation = unit_animation(unit, combat_stance(unit, targeted), approach);
+        let heading = animation.gait.heading;
         let rig = &rigs[archetype];
+        let present = |state, center, phase| {
+            present_soldier(
+                snapshot.terrain,
+                snapshot.battlefield,
+                rig,
+                heading,
+                state,
+                center,
+                phase,
+            )
+        };
         characters[archetype].extend(unit.soldier_centers_mm.iter().enumerate().map(
             |(index, center)| {
-                let phase = soldier_phase(unit, gait.locomotion, snapshot.tick, index);
-                let presentation = present_soldier(
-                    snapshot.terrain,
-                    snapshot.battlefield,
-                    rig,
-                    gait,
-                    *center,
-                    phase,
-                );
+                let (state, phase) = soldier_animation(unit, animation, snapshot.tick, index);
                 GpuCharacterInstance::new(
-                    presentation,
+                    present(state, *center, phase),
                     unit.side,
                     unit.routed,
                     unit.selected,
                     unit.order_preview,
+                )
+            },
+        ));
+        characters[archetype].extend(fallen_soldiers(unit, snapshot.tick).map(
+            |(center, phase)| {
+                GpuCharacterInstance::new(
+                    present(AnimationState::Death, center, phase),
+                    unit.side,
+                    false,
+                    false,
+                    false,
                 )
             },
         ));
@@ -1292,6 +1328,104 @@ mod tests {
             "* {}u + joint",
             crate::soldier_motion::JOINT_COUNT
         )));
+        // The second palette block continues where the first one ends.
+        assert_eq!(crate::soldier_motion::POSE_PALETTE_BLOCKS, 2);
+        assert!(SHADER_SOURCE.contains("@group(1) @binding(1)"));
+        assert!(SHADER_SOURCE.contains(&format!(
+            "index < {}u",
+            crate::soldier_motion::POSE_PALETTE_VEC4S
+        )));
+    }
+
+    fn character_states(
+        instances: &GpuSceneInstances,
+        side: f32,
+    ) -> Vec<crate::soldier_motion::AnimationState> {
+        use crate::soldier_motion::{AnimationState, POSE_PHASES, pose_index};
+        instances.characters[0]
+            .iter()
+            .filter(|instance| instance.origin_side[3] == side)
+            .map(|instance| {
+                let pose = instance.axis_z_pose[3] as u32;
+                *AnimationState::ALL
+                    .iter()
+                    .find(|state| {
+                        (pose_index(**state, 0)..pose_index(**state, POSE_PHASES)).contains(&pose)
+                    })
+                    .unwrap()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn engaged_units_present_combat_stances_and_core_deaths() {
+        use crate::{RenderSoldierEvent, soldier_motion::AnimationState};
+        let unit = |id, side, x| {
+            TacticalUnit::new(
+                id,
+                side,
+                12,
+                BattlePoint::new(x, 50_000),
+                Formation::Line { files: 6 },
+                100,
+            )
+        };
+        let engaged = |defender_x| {
+            let mut battle = TacticalBattle::new(
+                FlatBattlefield::new(100_000, 100_000),
+                vec![
+                    unit("attacker", BattleSide::Attacker, 50_000),
+                    unit("defender", BattleSide::Defender, defender_x),
+                ],
+            )
+            .unwrap()
+            .start();
+            battle
+                .issue_engagement_order("attacker", "defender")
+                .unwrap();
+            BattleRenderSnapshot::capture(&battle, &RenderViewState::fit(battle.battlefield()))
+        };
+
+        // In contact: the frontage fights, the rank behind waits ready.
+        let snapshot = engaged(51_000);
+        let instances = gpu_instances(&snapshot, &test_rigs());
+        let expected = |front| {
+            let mut states = vec![front; 6];
+            states.extend([AnimationState::Ready; 6]);
+            states
+        };
+        assert_eq!(
+            character_states(&instances, 0.0),
+            expected(AnimationState::Attack)
+        );
+        assert_eq!(
+            character_states(&instances, 1.0),
+            expected(AnimationState::Defend)
+        );
+
+        // Still closing: the attacker marches and the defender is not yet engaged.
+        let snapshot = engaged(80_000);
+        let instances = gpu_instances(&snapshot, &test_rigs());
+        assert!(
+            character_states(&instances, 0.0)
+                .iter()
+                .all(|state| *state == AnimationState::Walk)
+        );
+        assert!(
+            character_states(&instances, 1.0)
+                .iter()
+                .all(|state| *state == AnimationState::Idle)
+        );
+
+        // A core-reported death adds one fallen body beside the living slots.
+        let mut snapshot = engaged(51_000);
+        snapshot.units[1].soldier_events = vec![RenderSoldierEvent::Death {
+            tick: snapshot.tick,
+            center_mm: [52_000.0, 900.0, 50_000.0],
+        }];
+        let defenders = character_states(&gpu_instances(&snapshot, &test_rigs()), 1.0);
+        assert_eq!(defenders.len(), 13);
+        assert_eq!(defenders[12], AnimationState::Death);
     }
 
     #[test]
@@ -1334,7 +1468,8 @@ mod tests {
             .filter(|instance| instance.origin_side[3] == 0.0)
             .collect();
         assert_eq!(characters.len(), 12);
-        let walk = crate::soldier_motion::pose_index(crate::soldier_motion::Locomotion::Walk, 0);
+        let walk =
+            crate::soldier_motion::pose_index(crate::soldier_motion::AnimationState::Walk, 0);
         for instance in &characters {
             let pose = instance.axis_z_pose[3] as u32;
             assert!((walk..walk + crate::soldier_motion::POSE_PHASES as u32).contains(&pose));

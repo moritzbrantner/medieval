@@ -199,6 +199,26 @@ pub struct RenderUnitInstance {
     /// Renderer world-space centers: ground X → world X, elevation → world Y,
     /// ground Y → world Z.
     pub soldier_centers_mm: Vec<[f32; 3]>,
+    /// Core engagement target and attack range; presentation reads them only
+    /// to pick a combat stance or the approach gait.
+    pub engagement_target: Option<String>,
+    pub attack_range_mm: u32,
+    /// Core-owned localized soldier outcomes of recent ticks. Animation only
+    /// plays them; it never decides which soldier is struck or dies.
+    pub soldier_events: Vec<RenderSoldierEvent>,
+}
+
+/// A core-reported localized soldier outcome, projected for animation.
+///
+/// Core local contact state (#236) is the only source of these events; until
+/// it reports them, captured snapshots carry none.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum RenderSoldierEvent {
+    /// The living soldier in formation slot `soldier` was struck at `tick`.
+    Hit { tick: u64, soldier: u16 },
+    /// A soldier fell at `tick` at renderer world-space `center_mm`. It has
+    /// already left the unit's soldier count and formation slots.
+    Death { tick: u64, center_mm: [f32; 3] },
 }
 
 impl RenderUnitInstance {
@@ -270,6 +290,9 @@ impl BattleRenderSnapshot {
                         unit.soldiers(),
                         unit.frontage_slots(),
                     ),
+                    engagement_target: unit.engagement_target().map(str::to_owned),
+                    attack_range_mm: unit.attack_range_mm(),
+                    soldier_events: Vec::new(),
                 }
             })
             .collect();
