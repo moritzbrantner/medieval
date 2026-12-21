@@ -13,6 +13,15 @@ struct CharacterPalette {
 // World material IDs from here up are banner flags; the offset is the
 // heraldry code (palette slot + 16 * division).
 const BANNER_MATERIAL_BASE: f32 = 32.0;
+// Must match the material constants in gpu.rs.
+const WATER_MATERIAL: f32 = 6.0;
+const FORD_MATERIAL: f32 = 7.0;
+const SHADOW_MATERIAL: f32 = 18.0;
+const ROAD_MATERIAL: f32 = 19.0;
+
+fn is_material(value: f32, material: f32) -> bool {
+    return abs(value - material) < 0.5;
+}
 
 @group(0) @binding(0)
 var<uniform> camera: CameraUniform;
@@ -56,6 +65,10 @@ struct VertexOutput {
     @location(4) order_preview: f32,
     @location(5) elevation: f32,
     @location(6) heraldry_uv: vec2<f32>,
+    // Instance-local cube coordinate (-1..1) and world position, for
+    // procedural water, ford, and road surfaces.
+    @location(7) local: vec3<f32>,
+    @location(8) world_position: vec3<f32>,
 };
 
 struct CharacterVertexInput {
@@ -182,6 +195,14 @@ fn vs_main(input: VertexInput) -> VertexOutput {
     output.order_preview = input.visual.y;
     output.elevation = input.visual.z;
     output.heraldry_uv = vec2<f32>(-1.0);
+    output.local = local;
+    // Road strips run along their longer horizontal extent; normalise so
+    // `local.z` is always across the road.
+    if is_material(input.center_material.w, ROAD_MATERIAL)
+        && input.half_extent_routed.z > input.half_extent_routed.x {
+        output.local = local.zyx;
+    }
+    output.world_position = world_position;
     if input.center_material.w > BANNER_MATERIAL_BASE - 0.5 {
         // Flags lie along their longer horizontal extent.
         let along = select(local.z, local.x, input.half_extent_routed.x >= input.half_extent_routed.z);
@@ -272,17 +293,62 @@ fn heraldry_tincture(code: u32, uv: vec2<f32>) -> vec3<f32> {
     return character_palette.colors[base].rgb;
 }
 
+// Blocked river water: deep channel, lighter shallows and a foam line at both
+// banks, and flow streaks along the river (+z). Presentation only.
+fn water_color(local: vec3<f32>, world: vec3<f32>, top: bool) -> vec3<f32> {
+    let deep = vec3<f32>(0.05, 0.20, 0.36);
+    if !top {
+        return deep;
+    }
+    let shallow = vec3<f32>(0.16, 0.38, 0.47);
+    let bank = smoothstep(0.55, 0.97, abs(local.x));
+    let streak = soil_noise(vec2<f32>(world.x / 700.0, world.z / 5200.0));
+    let glint = smoothstep(0.70, 0.90, soil_noise(world.xz / vec2<f32>(450.0, 2600.0)));
+    var color = mix(deep, shallow, bank) + vec3<f32>(0.03, 0.05, 0.05) * streak;
+    color += vec3<f32>(0.16, 0.18, 0.16) * glint * (1.0 - bank);
+    return mix(color, vec3<f32>(0.70, 0.74, 0.70), smoothstep(0.93, 0.99, abs(local.x)) * 0.6);
+}
+
+// Legal ford: pale gravel bars breaking through shallow water, clearly
+// distinct from the blocked channel. Presentation only.
+fn ford_color(world: vec3<f32>, top: bool) -> vec3<f32> {
+    let gravel = vec3<f32>(0.58, 0.52, 0.41) * (0.85 + 0.30 * soil_noise(world.xz / 120.0));
+    if !top {
+        return gravel * 0.75;
+    }
+    let shallow = vec3<f32>(0.22, 0.42, 0.48);
+    let stones = soil_noise(world.xz / 420.0);
+    return mix(shallow, gravel, smoothstep(0.42, 0.58, stones));
+}
+
+// Packed-dirt cart track with two wheel ruts and grassy verges; `local.z`
+// runs across the road. Presentation only.
+fn road_color(local: vec3<f32>, world: vec3<f32>, top: bool) -> vec3<f32> {
+    let dirt = vec3<f32>(0.47, 0.38, 0.25) * (0.88 + 0.24 * soil_noise(world.xz / 300.0));
+    if !top {
+        return dirt * 0.8;
+    }
+    let lateral = abs(local.z);
+    let rut = 1.0 - smoothstep(0.07, 0.15, abs(lateral - 0.5));
+    let verge = smoothstep(0.80, 1.0, lateral);
+    let color = mix(dirt, dirt * 0.70, rut * 0.8);
+    return mix(color, vec3<f32>(0.30, 0.36, 0.18), verge * 0.7);
+}
+
 @fragment
 fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     if input.material > BANNER_MATERIAL_BASE - 0.5 {
         let code = u32(input.material - BANNER_MATERIAL_BASE + 0.5);
         return shade(heraldry_tincture(code, input.heraldry_uv), input.normal);
     }
-    if input.material > 17.5 {
+    if is_material(input.material, SHADOW_MATERIAL) {
         return vec4<f32>(0.04, 0.08, 0.04, 0.30);
     }
+    let top = input.normal.y > 0.5;
     var color = vec3<f32>(0.69, 0.18, 0.12);
-    if input.material > 16.5 {
+    if input.material > ROAD_MATERIAL - 0.5 {
+        color = road_color(input.local, input.world_position, top);
+    } else if input.material > 16.5 {
         color = vec3<f32>(0.26, 0.18, 0.10);
     } else if input.material > 15.5 {
         color = vec3<f32>(0.25, 0.34, 0.18);
@@ -302,10 +368,10 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         color = vec3<f32>(0.25, 0.20, 0.15);
     } else if input.material > 7.5 {
         color = vec3<f32>(0.48, 0.45, 0.40);
-    } else if input.material > 6.5 {
-        color = vec3<f32>(0.46, 0.32, 0.16);
-    } else if input.material > 5.5 {
-        color = vec3<f32>(0.10, 0.34, 0.58);
+    } else if input.material > FORD_MATERIAL - 0.5 {
+        color = ford_color(input.world_position, top);
+    } else if input.material > WATER_MATERIAL - 0.5 {
+        color = water_color(input.local, input.world_position, top);
     } else if input.material > 4.5 {
         color = mix(vec3<f32>(0.12, 0.29, 0.15), vec3<f32>(0.22, 0.37, 0.17), input.elevation);
     } else if input.material > 3.5 {

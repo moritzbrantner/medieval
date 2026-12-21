@@ -242,6 +242,8 @@ pub struct BattleRenderSnapshot {
     pub forest_cells: Vec<TacticalTerrainCell>,
     pub river_cells: Vec<TacticalTerrainCell>,
     pub river_crossing_cells: Vec<TacticalTerrainCell>,
+    /// Presentation-only core road cells; never consulted for legality.
+    pub road_cells: Vec<TacticalTerrainCell>,
     pub siege: Option<RenderSiegeSnapshot>,
     /// Siege engines in core order; empty outside a siege or without engines.
     pub siege_engines: Vec<RenderSiegeEngine>,
@@ -353,6 +355,7 @@ impl BattleRenderSnapshot {
             forest_cells: battle.terrain().forest_cells().to_vec(),
             river_cells: battle.terrain().river_cells().to_vec(),
             river_crossing_cells: battle.terrain().river_crossing_cells().to_vec(),
+            road_cells: battle.terrain().road_cells().to_vec(),
             siege,
             siege_engines,
             side_presentation: [BattleSide::Attacker, BattleSide::Defender].map(|side| {
@@ -442,6 +445,7 @@ mod tests {
             first.river_crossing_cells,
             battle.terrain().river_crossing_cells().to_vec()
         );
+        assert_eq!(first.road_cells, battle.terrain().road_cells().to_vec());
         assert!(first.siege.is_none());
         assert_eq!(first.units[0].soldier_centers_mm.len(), 80);
         assert!(
