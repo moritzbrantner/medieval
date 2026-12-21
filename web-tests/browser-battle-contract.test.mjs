@@ -152,7 +152,8 @@ test("browser snapshots reconcile autonomous routing before exposing selection",
 
 test("Pages creates browser bindings from the tactical WASM artifact", () => {
   assert.match(pages, /web-battle-wasm\/Cargo\.toml/);
-  assert.match(pages, /wasm-bindgen-cli --version 0\.2\.130 --locked/);
+  assert.match(pages, /install-verified-wasm-cli@[0-9a-f]{40}/);
+  assert.match(pages, /tool: wasm-bindgen\n\s+version: "0\.2\.130"/);
   assert.match(pages, /medieval_web_battle\.wasm/);
   assert.match(pages, /--target web/);
   assert.match(pages, /--out-name medieval_web_battle/);
