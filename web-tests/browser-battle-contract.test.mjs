@@ -158,3 +158,15 @@ test("Pages creates browser bindings from the tactical WASM artifact", () => {
   assert.match(pages, /--target web/);
   assert.match(pages, /--out-name medieval_web_battle/);
 });
+
+test("weather selector offers exactly the packaged renderer atmosphere profiles", async () => {
+  const manifest = JSON.parse(
+    await readFile(new URL("../crates/medieval-renderer/assets/atmosphere/atmosphere.json", import.meta.url), "utf8"),
+  );
+  const select = html.match(/<select id="battle-atmosphere"[\s\S]*?<\/select>/)?.[0] ?? "";
+  const options = [...select.matchAll(/<option value="([^"]+)"/g)].map((match) => match[1]);
+  assert.deepEqual(options, ["auto", ...manifest.profiles.map((profile) => profile.id)]);
+  assert.match(script, /battle_sandbox_set_atmosphere/);
+  assert.match(wasmRust, /pub fn battle_sandbox_set_atmosphere/);
+  assert.doesNotMatch(terrainCore, /atmosphere|weather/i, "weather stays out of core rules");
+});

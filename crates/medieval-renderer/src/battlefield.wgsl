@@ -18,6 +18,7 @@ const WATER_MATERIAL: f32 = 6.0;
 const FORD_MATERIAL: f32 = 7.0;
 const SHADOW_MATERIAL: f32 = 18.0;
 const ROAD_MATERIAL: f32 = 19.0;
+const RAIN_MATERIAL: f32 = 20.0;
 
 fn is_material(value: f32, material: f32) -> bool {
     return abs(value - material) < 0.5;
@@ -28,6 +29,23 @@ var<uniform> camera: CameraUniform;
 
 @group(0) @binding(1)
 var<uniform> character_palette: CharacterPalette;
+
+// Renderer-owned battlefield atmosphere profile (atmosphere.rs). Pure
+// presentation: no gameplay rule reads it.
+struct AtmosphereUniform {
+    // xyz: unit vector towards the sun; w: sky sun-glow strength.
+    sun_direction_glow: vec4<f32>,
+    sun_color: vec4<f32>,
+    ambient_color: vec4<f32>,
+    sky_zenith: vec4<f32>,
+    sky_horizon: vec4<f32>,
+    // rgb: fog colour; w: density per millimetre.
+    fog: vec4<f32>,
+    precipitation: vec4<f32>,
+};
+
+@group(0) @binding(2)
+var<uniform> atmosphere: AtmosphereUniform;
 
 // Animation state × phase × joint rigid skin transforms: (rotation quat,
 // translation). WebGL2 caps a uniform block at 16 KiB, so the palette spans
@@ -92,6 +110,7 @@ struct CharacterVertexOutput {
     @location(5) order_preview: f32,
     @location(6) heraldry_uv: vec2<f32>,
     @location(7) heraldry: f32,
+    @location(8) world_position: vec3<f32>,
 };
 
 fn cube_vertex(index: u32) -> vec3<f32> {
@@ -163,11 +182,23 @@ fn vs_sky(@builtin(vertex_index) index: u32) -> SkyOutput {
 
 @fragment
 fn fs_sky(input: SkyOutput) -> @location(0) vec4<f32> {
-    let horizon = smoothstep(0.0, 1.0, clamp(input.uv.y, 0.0, 1.0));
-    let haze = vec3<f32>(0.50, 0.47, 0.36);
-    let high_sky = vec3<f32>(0.30, 0.43, 0.51);
-    let sun_glow = exp(-distance(input.uv, vec2<f32>(0.74, 0.73)) * 7.0) * 0.11;
-    return vec4<f32>(mix(haze, high_sky, horizon) + vec3<f32>(sun_glow, sun_glow * 0.82, sun_glow * 0.45), 1.0);
+    // Reconstruct the world view ray so the gradient and sun glow follow
+    // the camera and the profile's sun.
+    let ndc = input.uv * 2.0 - vec2<f32>(1.0);
+    // Same horizontal/vertical fov split as `project_world`.
+    let base_tan_half_fov = max(camera.right_tan_half_fov.w, 0.0001);
+    let aspect = max(camera.up_aspect.w, 0.0001);
+    let ray = normalize(
+        camera.forward_far.xyz
+            + camera.right_tan_half_fov.xyz * ndc.x * base_tan_half_fov * max(aspect, 1.0)
+            + camera.up_aspect.xyz * ndc.y * base_tan_half_fov / min(aspect, 1.0),
+    );
+    let height = smoothstep(-0.05, 0.55, ray.y);
+    let gradient = mix(atmosphere.sky_horizon.rgb, atmosphere.sky_zenith.rgb, height);
+    let sun_alignment = max(dot(ray, atmosphere.sun_direction_glow.xyz), 0.0);
+    let glow = (pow(sun_alignment, 24.0) + pow(sun_alignment, 600.0) * 2.0)
+        * atmosphere.sun_direction_glow.w;
+    return vec4<f32>(gradient + atmosphere.sun_color.rgb * glow, 1.0);
 }
 
 @vertex
@@ -247,13 +278,22 @@ fn vs_character(input: CharacterVertexInput) -> CharacterVertexOutput {
     output.order_preview = input.visual.z;
     output.heraldry_uv = input.skin.zw;
     output.heraldry = input.visual.w;
+    output.world_position = world_position;
     return output;
 }
 
-fn shade(color: vec3<f32>, normal: vec3<f32>) -> vec4<f32> {
-    let light_direction = normalize(vec3<f32>(0.35, 0.82, 0.45));
-    let diffuse = max(dot(normalize(normal), light_direction), 0.0);
-    return vec4<f32>(color * (0.48 + diffuse * 0.52), 1.0);
+// Lights a surface with the profile's sun and ambient term, then blends in
+// distance fog from the camera eye.
+fn shade(color: vec3<f32>, normal: vec3<f32>, world_position: vec3<f32>) -> vec4<f32> {
+    let diffuse = max(dot(normalize(normal), atmosphere.sun_direction_glow.xyz), 0.0);
+    let lit = color * (atmosphere.ambient_color.rgb + atmosphere.sun_color.rgb * diffuse);
+    return vec4<f32>(fogged(lit, world_position), 1.0);
+}
+
+fn fogged(color: vec3<f32>, world_position: vec3<f32>) -> vec3<f32> {
+    let view_distance = distance(world_position, camera.eye_near.xyz);
+    let fog_amount = 1.0 - exp(-view_distance * atmosphere.fog.w);
+    return mix(color, atmosphere.fog.rgb, fog_amount);
 }
 
 // Whether `uv` (0..1, v up) lies on the charge of a heraldic division.
@@ -339,10 +379,16 @@ fn road_color(local: vec3<f32>, world: vec3<f32>, top: bool) -> vec3<f32> {
 fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     if input.material > BANNER_MATERIAL_BASE - 0.5 {
         let code = u32(input.material - BANNER_MATERIAL_BASE + 0.5);
-        return shade(heraldry_tincture(code, input.heraldry_uv), input.normal);
+        return shade(heraldry_tincture(code, input.heraldry_uv), input.normal, input.world_position);
     }
     if is_material(input.material, SHADOW_MATERIAL) {
         return vec4<f32>(0.04, 0.08, 0.04, 0.30);
+    }
+    if is_material(input.material, RAIN_MATERIAL) {
+        // Weather streaks catch ambient light only; fog keeps distant rain
+        // soft instead of a wall of lines.
+        let streak = atmosphere.precipitation.rgb * (atmosphere.ambient_color.rgb + vec3<f32>(0.25));
+        return vec4<f32>(fogged(streak, input.world_position), 1.0);
     }
     let top = input.normal.y > 0.5;
     var color = vec3<f32>(0.69, 0.18, 0.12);
@@ -394,7 +440,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     if input.order_preview > 0.5 {
         color = color * 0.72 + vec3<f32>(0.24, 0.24, 0.24);
     }
-    return shade(color, input.normal);
+    return shade(color, input.normal, input.world_position);
 }
 
 @fragment
@@ -414,7 +460,7 @@ fn fs_character(input: CharacterVertexOutput) -> @location(0) vec4<f32> {
     if input.order_preview > 0.5 {
         color = color * 0.72 + vec3<f32>(0.24, 0.24, 0.24);
     }
-    return shade(color, input.normal);
+    return shade(color, input.normal, input.world_position);
 }
 
 struct TerrainInput {
@@ -456,5 +502,5 @@ fn fs_terrain(input: TerrainOutput) -> @location(0) vec4<f32> {
     let grain = soil_noise(input.world_position.xz / 650.0);
     let top = input.normal.y > 0.9;
     let variation = select(0.80 + grain * 0.25, 0.78 + broad * 0.30 + grain * 0.10, top);
-    return shade(input.color * variation, input.normal);
+    return shade(input.color * variation, input.normal, input.world_position);
 }

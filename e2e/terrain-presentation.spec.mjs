@@ -57,3 +57,38 @@ test("location changes work when mapped terrain allocations are unavailable", as
     await expect(page.locator("#battle-error")).toBeHidden();
   }
 });
+
+test("weather and lighting profiles are presentation-only and selectable per scenario", async ({ page }, testInfo) => {
+  const defaults = { mountainPass: "clear", forestClearing: "overcast", riverFord: "dawn" };
+  await page.goto("/battle.html?e2e-controls=1&location=riverFord");
+  await page.getByRole("button", { name: "Enter battle" }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-controls-e2e-ready", "true");
+  const status = () => page.evaluate(() => window.__medievalControlsE2E.status());
+  for (const location of ["riverFord", "forestClearing", "mountainPass"]) {
+    await page.locator("#battle-location").selectOption(location);
+    await expect.poll(async () => (await status()).atmosphere.profileId).toBe(defaults[location]);
+    expect((await status()).atmosphereOverridden).toBe(false);
+  }
+  const before = await status();
+  const canvas = page.locator("#battle-canvas");
+  for (const profile of ["clear", "overcast", "rain", "dawn", "dusk"]) {
+    await page.locator("#battle-atmosphere").selectOption(profile);
+    await expect.poll(async () => (await status()).atmosphere.profileId).toBe(profile);
+    const after = await status();
+    expect(after.atmosphereOverridden).toBe(true);
+    expect(after.atmosphere.precipitationStreaks).toBe(profile === "rain" ? 900 : 0);
+    // Weather never touches battle truth.
+    expect(after.tick).toBe(before.tick);
+    expect(after.units).toEqual(before.units);
+    expect(after.battlefieldLocation).toBe(before.battlefieldLocation);
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    const path = testInfo.outputPath(`atmosphere-${profile}.png`);
+    await canvas.screenshot({ path });
+    await testInfo.attach(`${profile} atmosphere`, { path, contentType: "image/png" });
+    await expect(page.locator("#battle-error")).toBeHidden();
+  }
+  expect(new URL(page.url()).searchParams.get("atmosphere")).toBe("dusk");
+  await page.locator("#battle-atmosphere").selectOption("auto");
+  await expect.poll(async () => (await status()).atmosphere.profileId).toBe("clear");
+  expect((await status()).atmosphereOverridden).toBe(false);
+});

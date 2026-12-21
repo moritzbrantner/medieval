@@ -1,0 +1,73 @@
+[
+  {
+    "profileId": "clear",
+    "label": "Clear midday",
+    "defaultForLocations": [
+      "mountainPass"
+    ],
+    "sunDirection": [
+      0.3506,
+      0.8211,
+      0.4503
+    ],
+    "fogDensityPerKm": 0.8,
+    "precipitation": null,
+    "precipitationStreaks": 0
+  },
+  {
+    "profileId": "overcast",
+    "label": "Overcast",
+    "defaultForLocations": [
+      "forestClearing"
+    ],
+    "sunDirection": [
+      0.171,
+      0.866,
+      0.4698
+    ],
+    "fogDensityPerKm": 3.0,
+    "precipitation": null,
+    "precipitationStreaks": 0
+  },
+  {
+    "profileId": "rain",
+    "label": "Rain",
+    "defaultForLocations": [],
+    "sunDirection": [
+      0.2198,
+      0.766,
+      0.604
+    ],
+    "fogDensityPerKm": 4.5,
+    "precipitation": "rain",
+    "precipitationStreaks": 900
+  },
+  {
+    "profileId": "dawn",
+    "label": "Dawn",
+    "defaultForLocations": [
+      "riverFord"
+    ],
+    "sunDirection": [
+      -0.9118,
+      0.2419,
+      -0.3319
+    ],
+    "fogDensityPerKm": 2.0,
+    "precipitation": null,
+    "precipitationStreaks": 0
+  },
+  {
+    "profileId": "dusk",
+    "label": "Dusk",
+    "defaultForLocations": [],
+    "sunDirection": [
+      0.9192,
+      0.2079,
+      0.3345
+    ],
+    "fogDensityPerKm": 2.4,
+    "precipitation": null,
+    "precipitationStreaks": 0
+  }
+]
