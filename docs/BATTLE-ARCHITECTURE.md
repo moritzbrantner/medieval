@@ -778,6 +778,42 @@ Regenerate it after editing the manifest with
 screenshots and confirms ticks and units are unchanged; the native preview test
 checks each location's default.
 
+### Battle VFX
+
+The combat pulse records every volley, tower volley and catapult stone it
+resolves as a `RangedShot` (tick, kind, side, shooter and target positions at
+pulse start, and whether the target is the gate), readable through
+`TacticalBattle::ranged_shots`. The list is replaced each pulse and is a read
+model only: no rule reads it back, and a battle without it resolves the next
+pulse identically.
+
+`crates/medieval-renderer/src/vfx.rs` turns one render snapshot into
+presentation-only effects:
+
+- **Projectiles.** Each recorded shot flies after its pulse: arrows along a
+  ballistic arc for 12 ticks (released over 3 ticks, landing within 3.5 m of
+  the recorded target point) with a dust puff on landing; catapult stones fly
+  14 ticks from the drawn arm and burst into a flash, debris (splinters at the
+  gate) and a dust cloud. Every shot ends before the next pulse.
+- **Combat and movement.** Mutually or one-way engaged pairs within the core
+  contact distance raise dust along their front, with weapon flashes just after
+  each pulse; core `Hit` soldier events flash at the struck soldier. Moving and
+  routed units trail dust, heavier for knights.
+- **Siege damage.** Core gate integrity drives explicit stages: below 75 %
+  splinters at the attacked face and cracks on the closed gate, below 40 % a
+  smoke column, and a destroyed gate adds rubble across the gap. An opened gate
+  is not damage.
+
+Effects read only the snapshot, so they cannot create casualties, block
+movement or mutate core state. Each upload frustum-culls whole effects, picks a
+level of detail from distance (under 60 m full, under 150 m reduced, beyond
+that a minimal form or nothing for foot dust), and admits effects by priority
+(siege damage, projectiles, combat, dust; nearer first) until the
+`VfxBudget` is spent. `VfxBudget::FULL` (1,536 instances) is the default;
+`REDUCED` (384) and `OFF` are available through
+`GpuBattleRenderer::set_vfx_budget` for performance pressure, and
+`GpuBattleRenderer::vfx_stats` reports culled, dropped and drawn effects.
+
 ### Group movement and queued attack-move
 
 `GroupMovementOrder` uses the selected units' integer centroid as its destination

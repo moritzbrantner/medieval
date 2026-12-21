@@ -108,6 +108,7 @@ impl TacticalBattle {
             tower_damage_credit: BTreeMap::new(),
             siege_ladders: Vec::new(),
             siege_engines: Vec::new(),
+            ranged_shots: Vec::new(),
             units,
         })
     }
@@ -288,6 +289,14 @@ impl TacticalBattle {
                 })
                 .collect(),
         )
+    }
+
+    /// Every volley and catapult stone the latest combat pulse resolved, in
+    /// resolution order (unit volleys, tower volleys, catapult stones).
+    /// Presentation projects these; no rule reads them back.
+    #[must_use]
+    pub fn ranged_shots(&self) -> &[crate::RangedShot] {
+        &self.ranged_shots
     }
 
     /// Core-owned state of every siege engine in setup order, at its crew's

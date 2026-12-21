@@ -19,6 +19,14 @@ const FORD_MATERIAL: f32 = 7.0;
 const SHADOW_MATERIAL: f32 = 18.0;
 const ROAD_MATERIAL: f32 = 19.0;
 const RAIN_MATERIAL: f32 = 20.0;
+// Battle VFX materials; must match the constants in vfx.rs. VFX instances
+// carry their opacity in `visual.z` (the `elevation` varying).
+const ARROW_MATERIAL: f32 = 21.0;
+const DUST_MATERIAL: f32 = 22.0;
+const SPARK_MATERIAL: f32 = 23.0;
+const SMOKE_MATERIAL: f32 = 24.0;
+const RUBBLE_MATERIAL: f32 = 25.0;
+const SPLINTER_MATERIAL: f32 = 26.0;
 
 fn is_material(value: f32, material: f32) -> bool {
     return abs(value - material) < 0.5;
@@ -389,6 +397,26 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         // soft instead of a wall of lines.
         let streak = atmosphere.precipitation.rgb * (atmosphere.ambient_color.rgb + vec3<f32>(0.25));
         return vec4<f32>(fogged(streak, input.world_position), 1.0);
+    }
+    if is_material(input.material, DUST_MATERIAL) || is_material(input.material, SMOKE_MATERIAL) {
+        // Translucent puffs lit by ambient light only, so they read as
+        // airborne rather than solid blocks.
+        let base = select(vec3<f32>(0.62, 0.54, 0.40), vec3<f32>(0.30, 0.29, 0.28),
+            is_material(input.material, SMOKE_MATERIAL));
+        let lit = base * (atmosphere.ambient_color.rgb + vec3<f32>(0.45));
+        return vec4<f32>(fogged(lit, input.world_position), clamp(input.elevation, 0.0, 1.0));
+    }
+    if is_material(input.material, SPARK_MATERIAL) {
+        return vec4<f32>(fogged(vec3<f32>(1.0, 0.86, 0.48), input.world_position), 1.0);
+    }
+    if is_material(input.material, ARROW_MATERIAL) {
+        return shade(vec3<f32>(0.20, 0.14, 0.08), input.normal, input.world_position);
+    }
+    if is_material(input.material, RUBBLE_MATERIAL) {
+        return shade(vec3<f32>(0.46, 0.43, 0.39), input.normal, input.world_position);
+    }
+    if is_material(input.material, SPLINTER_MATERIAL) {
+        return shade(vec3<f32>(0.55, 0.40, 0.24), input.normal, input.world_position);
     }
     let top = input.normal.y > 0.5;
     var color = vec3<f32>(0.69, 0.18, 0.12);

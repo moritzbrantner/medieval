@@ -22,3 +22,6 @@ pub use terrain_mesh::{TerrainMesh, TerrainVertex};
 
 mod vegetation;
 pub use vegetation::{VegetationLayer, VegetationLod, VegetationStats};
+
+mod vfx;
+pub use vfx::{VfxBudget, VfxStats};

@@ -66,9 +66,9 @@
 use medieval_core::{
     BattlePoint, BattleSide, BattlefieldLocation, CATAPULT_AMMUNITION, CATAPULT_MAX_RANGE_MM,
     CATAPULT_MIN_RANGE_MM, CATAPULT_RELOAD_PULSES, FlatBattlefield, Formation, MovementOrder,
-    SIEGE_GATE_MAX_INTEGRITY, SiegeEngineKind, SiegeEngineSetup, SiegeEngineStatus,
-    SiegeEngineTarget, SiegeProfile, TACTICAL_TICKS_PER_SECOND, TacticalBattle, TacticalError,
-    TacticalUnit, UnitCombatProfile, UnitKind,
+    RangedShot, RangedShotKind, SIEGE_GATE_MAX_INTEGRITY, SiegeEngineKind, SiegeEngineSetup,
+    SiegeEngineStatus, SiegeEngineTarget, SiegeProfile, TACTICAL_TICKS_PER_SECOND, TacticalBattle,
+    TacticalError, TacticalUnit, UnitCombatProfile, UnitKind,
 };
 
 const PULSE: u64 = TACTICAL_TICKS_PER_SECOND as u64;
@@ -837,6 +837,30 @@ fn catapult_gate_shots_deal_exact_damage_on_a_fixed_reload_cadence() {
         }
         previous = (integrity, ammo);
     }
+}
+
+#[test]
+fn catapult_gate_shots_are_recorded_for_presentation_only_on_firing_pulses() {
+    let mut battle = gate_bombardment();
+    battle
+        .issue_siege_engine_fire_order("catapult-crew", SiegeEngineTarget::Gate)
+        .unwrap();
+    next_pulse(&mut battle);
+    let crew = find(&battle, "catapult-crew").position();
+    assert_eq!(
+        battle.ranged_shots(),
+        [RangedShot {
+            tick: battle.tick(),
+            kind: RangedShotKind::CatapultStone,
+            side: BattleSide::Attacker,
+            from: crew,
+            to: gate_center(&battle),
+            at_gate: true,
+        }]
+    );
+    // Reloading pulses fire nothing, so the record is replaced by an empty one.
+    next_pulse(&mut battle);
+    assert!(battle.ranged_shots().is_empty());
 }
 
 #[test]
