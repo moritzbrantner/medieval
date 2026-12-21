@@ -31,6 +31,19 @@ const DEPLOYMENT_BOUNDARY_HALF_WIDTH_MM: f32 = 180.0;
 const DEPLOYMENT_BOUNDARY_HEIGHT_MM: f32 = 40.0;
 const RIVER_SURFACE_HEIGHT_MM: f32 = 30.0;
 const CROSSING_SURFACE_HEIGHT_MM: f32 = 90.0;
+/// Presentation-only road strip: a cart track a little narrower than a
+/// third of a terrain cell, laid just above the cell top.
+const ROAD_HALF_WIDTH_MM: f32 = 1_700.0;
+const ROAD_SURFACE_HEIGHT_MM: f32 = 24.0;
+/// Wooden stakes marking both ends of every legal ford.
+const FORD_MARKER_HALF_WIDTH_MM: f32 = 90.0;
+const FORD_MARKER_HEIGHT_MM: f32 = 1_500.0;
+const FORD_MARKER_INSET_MM: f32 = 350.0;
+/// World material IDs; must match the branches in `fs_main`.
+const WATER_MATERIAL: f32 = 6.0;
+const FORD_MATERIAL: f32 = 7.0;
+const WOOD_MATERIAL: f32 = 17.0;
+const ROAD_MATERIAL: f32 = 19.0;
 const SIEGE_WALL_HEIGHT_MM: f32 = 3_600.0;
 const SIEGE_GATE_OPEN_HEIGHT_MM: f32 = 220.0;
 const SIEGE_TOWER_HEIGHT_MM: f32 = 5_000.0;
@@ -222,7 +235,11 @@ impl GpuWorldInstance {
                 (x0 as f32 + x1 as f32) / 2.0,
                 terrain_y + half_height,
                 (z0 as f32 + z1 as f32) / 2.0,
-                if crossing { 7.0 } else { 6.0 },
+                if crossing {
+                    FORD_MATERIAL
+                } else {
+                    WATER_MATERIAL
+                },
             ],
             half_extent_routed: [
                 (x1 - x0) as f32 / 2.0,
@@ -232,6 +249,150 @@ impl GpuWorldInstance {
             ],
             visual: [0.0; 4],
         })
+    }
+
+    /// Stakes at the open ends of a legal ford, so the crossing span reads
+    /// from any camera angle. The span itself is core crossing data.
+    fn ford_markers(
+        terrain: TacticalTerrain,
+        cell: TacticalTerrainCell,
+        battlefield: FlatBattlefield,
+        crossings: &[TacticalTerrainCell],
+    ) -> Vec<Self> {
+        let Some((x0, x1, z0, z1)) = terrain_cell_bounds_mm(battlefield, cell.cell_x, cell.cell_z)
+        else {
+            return Vec::new();
+        };
+        let ground = terrain_cell_height_mm(terrain, battlefield, cell.cell_x, cell.cell_z) as f32;
+        let crossing_at = |cell_z: Option<u32>| {
+            cell_z.is_some_and(|cell_z| {
+                crossings.contains(&TacticalTerrainCell {
+                    cell_x: cell.cell_x,
+                    cell_z,
+                })
+            })
+        };
+        let mut ends = Vec::with_capacity(2);
+        if !crossing_at(cell.cell_z.checked_sub(1)) {
+            ends.push(z0 as f32 + FORD_MARKER_INSET_MM);
+        }
+        if !crossing_at(cell.cell_z.checked_add(1)) {
+            ends.push(z1 as f32 - FORD_MARKER_INSET_MM);
+        }
+        let half_height = FORD_MARKER_HEIGHT_MM / 2.0;
+        ends.into_iter()
+            .flat_map(|z| {
+                [
+                    x0 as f32 + FORD_MARKER_INSET_MM,
+                    x1 as f32 - FORD_MARKER_INSET_MM,
+                ]
+                .map(|x| Self {
+                    center_material: [x, ground + half_height, z, WOOD_MATERIAL],
+                    half_extent_routed: [
+                        FORD_MARKER_HALF_WIDTH_MM,
+                        half_height,
+                        FORD_MARKER_HALF_WIDTH_MM,
+                        0.0,
+                    ],
+                    visual: [0.0; 4],
+                })
+            })
+            .collect()
+    }
+
+    /// Presentation-only road strips for one core road cell: a bar toward
+    /// each connected road neighbour, or a patch for an isolated cell. River
+    /// cells are skipped; the ford surface already presents the crossing.
+    fn road_cell(
+        terrain: TacticalTerrain,
+        cell: TacticalTerrainCell,
+        battlefield: FlatBattlefield,
+        roads: &[TacticalTerrainCell],
+    ) -> Vec<Self> {
+        let Some((x0, x1, z0, z1)) = terrain_cell_bounds_mm(battlefield, cell.cell_x, cell.cell_z)
+        else {
+            return Vec::new();
+        };
+        if x1 <= x0 || z1 <= z0 {
+            return Vec::new();
+        }
+        let road_at = |cell_x: Option<u32>, cell_z: Option<u32>| match (cell_x, cell_z) {
+            (Some(cell_x), Some(cell_z)) => roads.contains(&TacticalTerrainCell { cell_x, cell_z }),
+            _ => false,
+        };
+        let last = TERRAIN_GRID_SIZE - 1;
+        let west_road = road_at(cell.cell_x.checked_sub(1), Some(cell.cell_z));
+        let east_road = road_at(cell.cell_x.checked_add(1), Some(cell.cell_z));
+        let north_road = road_at(Some(cell.cell_x), cell.cell_z.checked_sub(1));
+        let south_road = road_at(Some(cell.cell_x), cell.cell_z.checked_add(1));
+        // A road that reaches the battlefield edge runs straight off it.
+        let west = west_road || (cell.cell_x == 0 && east_road);
+        let east = east_road || (cell.cell_x == last && west_road);
+        let north = north_road || (cell.cell_z == 0 && south_road);
+        let south = south_road || (cell.cell_z == last && north_road);
+        let center_x = (x0 as f32 + x1 as f32) / 2.0;
+        let center_z = (z0 as f32 + z1 as f32) / 2.0;
+        let half_width = ROAD_HALF_WIDTH_MM
+            .min((x1 - x0) as f32 / 2.0)
+            .min((z1 - z0) as f32 / 2.0);
+        let ground = terrain_cell_height_mm(terrain, battlefield, cell.cell_x, cell.cell_z) as f32;
+        let bar = |min_x: f32, max_x: f32, min_z: f32, max_z: f32| Self {
+            center_material: [
+                (min_x + max_x) / 2.0,
+                ground + ROAD_SURFACE_HEIGHT_MM / 2.0,
+                (min_z + max_z) / 2.0,
+                ROAD_MATERIAL,
+            ],
+            half_extent_routed: [
+                (max_x - min_x) / 2.0,
+                ROAD_SURFACE_HEIGHT_MM / 2.0,
+                (max_z - min_z) / 2.0,
+                0.0,
+            ],
+            visual: [0.0; 4],
+        };
+        let mut strips = Vec::with_capacity(2);
+        if west || east {
+            strips.push(bar(
+                if west {
+                    x0 as f32
+                } else {
+                    center_x - half_width
+                },
+                if east {
+                    x1 as f32
+                } else {
+                    center_x + half_width
+                },
+                center_z - half_width,
+                center_z + half_width,
+            ));
+        }
+        if north || south {
+            strips.push(bar(
+                center_x - half_width,
+                center_x + half_width,
+                if north {
+                    z0 as f32
+                } else {
+                    center_z - half_width
+                },
+                if south {
+                    z1 as f32
+                } else {
+                    center_z + half_width
+                },
+            ));
+        }
+        if strips.is_empty() {
+            strips.push(bar(
+                center_x - half_width,
+                center_x + half_width,
+                center_z - half_width,
+                center_z + half_width,
+            ));
+        }
+        strips
     }
 
     fn siege_area_segments(
@@ -1005,7 +1166,9 @@ fn gpu_instances(
     let heraldry_codes = heraldry.side_codes(&snapshot.side_presentation);
     let deployment_capacity = (2 * TERRAIN_GRID_SIZE) as usize;
     let forest_capacity = vegetation.max_instances();
-    let river_capacity = snapshot.river_cells.len();
+    let river_capacity = snapshot.river_cells.len()
+        + 2 * snapshot.road_cells.len()
+        + 4 * snapshot.river_crossing_cells.len();
     let soldier_capacity = snapshot
         .units
         .iter()
@@ -1035,6 +1198,26 @@ fn gpu_instances(
     }
     // Trees decorate core forest cells; cover and movement stay core rules.
     let vegetation_stats = vegetation.select_into(snapshot.camera, viewport_aspect, &mut world);
+    // Roads and ford stakes only decorate core profile data; passability
+    // and movement stay core rules.
+    for cell in &snapshot.road_cells {
+        if !snapshot.river_cells.contains(cell) {
+            world.extend(GpuWorldInstance::road_cell(
+                snapshot.terrain,
+                *cell,
+                snapshot.battlefield,
+                &snapshot.road_cells,
+            ));
+        }
+    }
+    for cell in &snapshot.river_crossing_cells {
+        world.extend(GpuWorldInstance::ford_markers(
+            snapshot.terrain,
+            *cell,
+            snapshot.battlefield,
+            &snapshot.river_crossing_cells,
+        ));
+    }
     for zone in snapshot.deployment_zones {
         for cell_z in 0..TERRAIN_GRID_SIZE {
             if let Some(marker) = GpuWorldInstance::deployment_boundary_segment(
@@ -1414,6 +1597,37 @@ mod tests {
             .instances as usize
     }
 
+    fn road_and_ford_instance_count(snapshot: &BattleRenderSnapshot) -> usize {
+        let roads = snapshot
+            .road_cells
+            .iter()
+            .filter(|cell| !snapshot.river_cells.contains(cell))
+            .map(|cell| {
+                GpuWorldInstance::road_cell(
+                    snapshot.terrain,
+                    *cell,
+                    snapshot.battlefield,
+                    &snapshot.road_cells,
+                )
+                .len()
+            })
+            .sum::<usize>();
+        let stakes = snapshot
+            .river_crossing_cells
+            .iter()
+            .map(|cell| {
+                GpuWorldInstance::ford_markers(
+                    snapshot.terrain,
+                    *cell,
+                    snapshot.battlefield,
+                    &snapshot.river_crossing_cells,
+                )
+                .len()
+            })
+            .sum::<usize>();
+        roads + stakes
+    }
+
     #[test]
     fn battlefield_shader_validates_with_the_pose_palette_contract() {
         let module = wgpu::naga::front::wgsl::parse_str(SHADER_SOURCE).unwrap();
@@ -1772,6 +1986,10 @@ mod tests {
             1 + (2 * TERRAIN_GRID_SIZE) as usize
                 + vegetation_instance_count(&snapshot)
                 + snapshot.river_cells.len()
+                // One straight road strip per dry road cell.
+                + 7
+                // Stakes at both open ends of the two-cell ford.
+                + 4
                 + 80
                 // The unit standard: pole and flag.
                 + 2
@@ -1821,6 +2039,7 @@ mod tests {
             + (2 * TERRAIN_GRID_SIZE) as usize
             + vegetation_instance_count(&snapshot)
             + snapshot.river_cells.len()
+            + road_and_ford_instance_count(&snapshot)
             + 2
             // One standard (pole and flag) per unit.
             + 2 * 2;
@@ -2011,6 +2230,131 @@ mod tests {
                 .center_material[3],
             7.0
         );
+    }
+
+    #[test]
+    fn roads_and_ford_stakes_project_core_profile_data_without_changing_picking() {
+        let battlefield = FlatBattlefield::new(100_000, 100_000);
+        let battle = TacticalBattle::new(
+            battlefield,
+            vec![TacticalUnit::new(
+                "attacker",
+                BattleSide::Attacker,
+                1,
+                BattlePoint::new(10_000, 10_000),
+                Formation::Line { files: 1 },
+                1_000,
+            )],
+        )
+        .unwrap();
+        let snapshot = BattleRenderSnapshot::capture(&battle, &RenderViewState::fit(battlefield));
+        let terrain = snapshot.terrain;
+        assert!(!snapshot.road_cells.is_empty());
+        let instances = test_instances(&snapshot, &test_heraldry());
+
+        let roads: Vec<_> = instances
+            .world
+            .iter()
+            .filter(|instance| instance.center_material[3] == ROAD_MATERIAL)
+            .collect();
+        let dry_roads = snapshot
+            .road_cells
+            .iter()
+            .filter(|cell| !snapshot.river_cells.contains(cell))
+            .count();
+        assert_eq!(roads.len(), dry_roads);
+        for road in &roads {
+            let point = BattlePoint::new(
+                road.center_material[0] as u32,
+                road.center_material[2] as u32,
+            );
+            // Every strip lies over a core road cell, on top of that cell,
+            // and never on water.
+            let cell = snapshot
+                .road_cells
+                .iter()
+                .find(|cell| {
+                    let (x0, x1, z0, z1) =
+                        terrain_cell_bounds_mm(battlefield, cell.cell_x, cell.cell_z).unwrap();
+                    (x0..x1).contains(&point.x_mm) && (z0..z1).contains(&point.y_mm)
+                })
+                .expect("road strip decorates a core road cell");
+            assert!(!snapshot.river_cells.contains(cell));
+            let ground = terrain_cell_height_mm(terrain, battlefield, cell.cell_x, cell.cell_z);
+            assert_eq!(
+                road.center_material[1] - road.half_extent_routed[1],
+                ground as f32
+            );
+        }
+        // Straight rows join cell to cell into one continuous road.
+        let covered: f32 = roads
+            .iter()
+            .map(|road| road.half_extent_routed[0] * 2.0)
+            .sum();
+        let river_width = (100_000 / TERRAIN_GRID_SIZE) as f32;
+        assert_eq!(covered, 100_000.0 - river_width);
+
+        let stakes: Vec<_> = instances
+            .world
+            .iter()
+            .filter(|instance| {
+                instance.center_material[3] == WOOD_MATERIAL
+                    && instance.half_extent_routed[0] == FORD_MARKER_HALF_WIDTH_MM
+            })
+            .collect();
+        assert_eq!(stakes.len(), 4, "two stakes at each end of the ford");
+        let (_, _, ford_z0, _) = terrain_cell_bounds_mm(
+            battlefield,
+            snapshot.river_crossing_cells[0].cell_x,
+            snapshot.river_crossing_cells[0].cell_z,
+        )
+        .unwrap();
+        let (_, _, _, ford_z1) = terrain_cell_bounds_mm(
+            battlefield,
+            snapshot.river_crossing_cells[1].cell_x,
+            snapshot.river_crossing_cells[1].cell_z,
+        )
+        .unwrap();
+        for stake in &stakes {
+            let z = stake.center_material[2];
+            assert!(
+                z == ford_z0 as f32 + FORD_MARKER_INSET_MM
+                    || z == ford_z1 as f32 - FORD_MARKER_INSET_MM
+            );
+        }
+
+        // Picking still resolves against core cell tops: a pick over the
+        // road, the blocked river, and the ford lands in that cell with the
+        // core legality of that cell.
+        let camera = snapshot.camera;
+        let (width, height) = (1_280.0, 720.0);
+        let road = snapshot
+            .road_cells
+            .iter()
+            .find(|cell| !snapshot.river_cells.contains(cell))
+            .unwrap();
+        let blocked = snapshot
+            .river_cells
+            .iter()
+            .find(|cell| !snapshot.river_crossing_cells.contains(cell))
+            .unwrap();
+        for cell in [road, blocked, &snapshot.river_crossing_cells[0]] {
+            let (x0, x1, z0, z1) =
+                terrain_cell_bounds_mm(battlefield, cell.cell_x, cell.cell_z).unwrap();
+            let target = BattlePoint::new(x0 + (x1 - x0) / 2, z0 + (z1 - z0) / 2);
+            let [px, py] = camera
+                .project_ground_point_on_terrain(battlefield, terrain, target, width, height)
+                .unwrap();
+            let picked = camera
+                .ground_point_from_viewport_on_terrain(battlefield, terrain, px, py, width, height)
+                .unwrap();
+            assert!(picked.x_mm.abs_diff(target.x_mm) < 50);
+            assert!(picked.y_mm.abs_diff(target.y_mm) < 50);
+            assert_eq!(
+                terrain.is_passable_at(battlefield, picked),
+                terrain.cell_is_passable(cell.cell_x, cell.cell_z)
+            );
+        }
     }
 
     #[test]

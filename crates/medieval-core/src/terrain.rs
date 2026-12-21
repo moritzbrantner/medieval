@@ -13,6 +13,7 @@ const ELEVATION_COMBAT_SCALE_MM: u32 = 4_000;
 const TERRAIN_MAX_HEIGHT_DIVISOR: u32 = 25;
 const FOREST_MOVEMENT_SPEED_DIVISOR: u32 = 2;
 const RIVER_CELL_X: u32 = 3;
+const ROAD_CELL_COUNT: usize = TACTICAL_TERRAIN_GRID_SIZE as usize;
 
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -221,6 +222,24 @@ const TACTICAL_RIVER_CROSSING_CELLS: [TacticalTerrainCell; TACTICAL_RIVER_CROSSI
     },
 ];
 
+/// One full west-east row of cells: the shape of every current road.
+const fn road_row(cell_z: u32) -> [TacticalTerrainCell; ROAD_CELL_COUNT] {
+    let mut cells = [TacticalTerrainCell { cell_x: 0, cell_z }; ROAD_CELL_COUNT];
+    let mut index = 0;
+    while index < ROAD_CELL_COUNT {
+        cells[index].cell_x = index as u32;
+        index += 1;
+    }
+    cells
+}
+
+/// Mountain pass road: runs over the pass through the southern ford cell.
+const MOUNTAIN_PASS_ROAD_CELLS: [TacticalTerrainCell; ROAD_CELL_COUNT] = road_row(4);
+/// Forest clearing trail: crosses the open clearing between the woods.
+const FOREST_CLEARING_ROAD_CELLS: [TacticalTerrainCell; ROAD_CELL_COUNT] = road_row(3);
+/// River ford road: approaches and leaves through the northern ford cell.
+const RIVER_FORD_ROAD_CELLS: [TacticalTerrainCell; ROAD_CELL_COUNT] = road_row(3);
+
 /// Deterministic tactical terrain authority.
 ///
 /// Terrain versioning preserves historical replay semantics. The current
@@ -309,6 +328,26 @@ impl TacticalTerrain {
             },
             TacticalTerrainProfile::HeightFoundationV1
             | TacticalTerrainProfile::ForestMovementV2 => &[],
+        }
+    }
+
+    /// Presentation-only road and trail cells.
+    ///
+    /// Roads are battlefield profile data so every renderer draws the same
+    /// route, but no movement, pathing, passability, or combat rule reads
+    /// them: a road cell moves at its ground-cover speed and river legality
+    /// comes only from the crossing cells. Legacy profiles have no roads.
+    #[must_use]
+    pub const fn road_cells(self) -> &'static [TacticalTerrainCell] {
+        match self.profile {
+            TacticalTerrainProfile::CombatTerrainV4 => match self.location {
+                BattlefieldLocation::MountainPass => &MOUNTAIN_PASS_ROAD_CELLS,
+                BattlefieldLocation::ForestClearing => &FOREST_CLEARING_ROAD_CELLS,
+                BattlefieldLocation::RiverFord => &RIVER_FORD_ROAD_CELLS,
+            },
+            TacticalTerrainProfile::HeightFoundationV1
+            | TacticalTerrainProfile::ForestMovementV2
+            | TacticalTerrainProfile::RiverCrossingsV3 => &[],
         }
     }
 
@@ -710,6 +749,50 @@ mod tests {
             terrain.movement_waypoint(battlefield, low, BattlePoint::new(70_000, 5_000)),
             BattlePoint::new(5_000, 43_750)
         );
+    }
+
+    #[test]
+    fn roads_are_presentation_only_profile_data() {
+        let battlefield = FlatBattlefield::new(100_000, 100_000);
+        for location in BattlefieldLocation::ALL {
+            let terrain = TacticalTerrain::for_location(location);
+            let roads = terrain.road_cells();
+            assert!(!roads.is_empty(), "{location:?} provides a road");
+            for road in roads {
+                // Roads never sit on blocked water or inside forests, so the
+                // drawn route always matches core legality and speed.
+                assert!(terrain.cell_is_passable(road.cell_x, road.cell_z));
+                assert_eq!(
+                    terrain.cell_ground_cover(road.cell_x, road.cell_z),
+                    TacticalGroundCover::Open
+                );
+                let (x0, x1, z0, z1) = terrain
+                    .cell_bounds_mm(battlefield, road.cell_x, road.cell_z)
+                    .unwrap();
+                let center = BattlePoint::new(x0 + (x1 - x0) / 2, z0 + (z1 - z0) / 2);
+                assert_eq!(
+                    terrain.movement_speed_mm_per_tick(battlefield, center, 1_201),
+                    1_201,
+                    "roads grant no movement bonus"
+                );
+            }
+            if !terrain.river_cells().is_empty() {
+                assert!(
+                    roads
+                        .iter()
+                        .any(|road| terrain.river_crossing_cells().contains(road)),
+                    "{location:?} road meets the river at a legal crossing"
+                );
+            }
+        }
+        let legacy: [TacticalTerrain; 3] = [
+            TacticalTerrain::height_foundation(),
+            serde_json::from_str(r#"{"profile":"forestMovementV2"}"#).unwrap(),
+            serde_json::from_str(r#"{"profile":"riverCrossingsV3"}"#).unwrap(),
+        ];
+        for terrain in legacy {
+            assert!(terrain.road_cells().is_empty());
+        }
     }
 
     #[test]

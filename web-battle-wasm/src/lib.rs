@@ -201,6 +201,8 @@ struct SandboxStatus {
     forest_cells: Vec<TacticalTerrainCell>,
     river_cells: Vec<TacticalTerrainCell>,
     river_crossing_cells: Vec<TacticalTerrainCell>,
+    /// Presentation-only core road cells.
+    road_cells: Vec<TacticalTerrainCell>,
     siege: Option<serde_json::Value>,
     /// Core `TacticalBattle::siege_objectives`, outer to inner; the HUD only
     /// renders it.
@@ -748,6 +750,7 @@ impl BrowserSandbox {
             forest_cells: terrain.forest_cells().to_vec(),
             river_cells: terrain.river_cells().to_vec(),
             river_crossing_cells: terrain.river_crossing_cells().to_vec(),
+            road_cells: terrain.road_cells().to_vec(),
             siege,
             siege_objectives: self.battle.siege_objectives(),
             siege_capture_max_progress: SIEGE_CAPTURE_MAX_PROGRESS,
