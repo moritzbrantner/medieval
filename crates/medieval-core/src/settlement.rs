@@ -424,8 +424,8 @@ mod tests {
         assert!(campaign.settlement_upgrades.is_empty());
 
         // Income on the completion turn already includes the new town bonus:
-        // wealth 11 * 50 + Normandy town 50 + Wessex town 50.
-        assert_eq!(campaign.factions[0].treasury, 800 + 650);
+        // wealth 11 * 50 + Normandy town 50 + Wessex town 50, less 340 upkeep.
+        assert_eq!(campaign.factions[0].treasury, 800 + 650 - 340);
 
         let before = campaign.clone();
         campaign.apply_turn_start().unwrap();

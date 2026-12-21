@@ -70,6 +70,9 @@ Both are owner-approved product intent, not evidence that the campaign features 
 - Units unlock from explicit local settlement/barracks state and are recruited from bounded, deterministically replenished province pools (#111).
 - Recruitment orders deduct their price immediately and complete when that faction next becomes active.
 - Completed recruits reinforce an army in the province or create a deterministic local army when none exists.
+- Armies pay core-owned upkeep per unit kind, proportional to current strength, at each owner turn start. The treasury never goes negative: an unpaid share becomes deterministic desertion that can deplete and disband formations (#112).
+- Surviving formations in an owned province replenish at most one batch per owner turn up to their recruited establishment, paying gold pro rata; tactical casualties flow into this path (#112).
+- `treasury_forecast` projects the player's next owner-turn income, upkeep, desertion, and replenishment before the turn ends (#112).
 - Province UI displays treasury, queue state, costs, availability, and rejection reasons returned by Rust.
 
 **Exit:** territory generates resources and those resources become military force without duplicating economic rules in JavaScript.

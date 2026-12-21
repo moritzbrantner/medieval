@@ -12,6 +12,7 @@ fn campaign() -> CampaignState {
         knights: 1,
         moved_this_turn: false,
         commander: None,
+        establishment: Default::default(),
     });
     campaign.move_army("england-main", "paris").unwrap();
     campaign

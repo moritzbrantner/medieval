@@ -127,6 +127,7 @@ fn defending_stacks_fight_under_their_best_commander_not_a_sum() {
         archers: 0,
         knights: 0,
         moved_this_turn: false,
+        establishment: Default::default(),
         commander: Some(Commander {
             id: "france-commander-2".into(),
             name: "Reserve Captain".into(),

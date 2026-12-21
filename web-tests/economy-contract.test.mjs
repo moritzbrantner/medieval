@@ -76,6 +76,14 @@ test("buildings, prerequisites, and construction rules come from Rust", () => {
   assert.doesNotMatch(script, /buildingCosts|costByBuilding|prerequisites/);
 });
 
+test("treasury forecast, upkeep, and desertion are projected from Rust", () => {
+  assert.match(script, /invoke\("treasury_forecast"\)/);
+  assert.match(script, /forecast\.upkeepPaid/);
+  assert.match(script, /forecast\.upkeepUnpaid/);
+  assert.match(script, /forecast\.treasuryAfter/);
+  assert.doesNotMatch(script, /batchUpkeep|upkeepByUnit|upkeepRates/);
+});
+
 test("siege presentation follows the Rust battle seed, not province fields", () => {
   assert.match(script, /invoke\("pending_tactical_battle_seed"\)/);
   assert.match(script, /profile\?\.kind === "siege" \? profile\.fortification : null/);

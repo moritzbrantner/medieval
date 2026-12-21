@@ -22,6 +22,7 @@ fn seed() -> TacticalBattleSeed {
         knights: 0,
         moved_this_turn: false,
         commander: None,
+        establishment: Default::default(),
     });
     campaign.move_army("england-main", "paris").unwrap();
     let mut seed = campaign.pending_tactical_battle_seed().unwrap();
