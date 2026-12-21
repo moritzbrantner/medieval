@@ -10,7 +10,11 @@ use wgpu::util::DeviceExt;
 use crate::{
     BattleRenderSnapshot, Camera3d, RenderSiegeArea, RenderSiegeCapture, RenderSiegeEngine,
     RenderSiegeTower, TerrainMesh, TerrainVertex,
-    character_assets::{CharacterAssetPack, CharacterVertex},
+    character_assets::{CharacterAssetPack, CharacterMeshAsset, CharacterVertex},
+    soldier_motion::{
+        PosePaletteUniform, SoldierPresentation, SoldierRig, present_soldier, soldier_phase,
+        unit_gait,
+    },
     terrain::{
         TERRAIN_GRID_SIZE, terrain_cell_bounds_mm, terrain_cell_height_mm, terrain_height_mm,
     },
@@ -38,10 +42,15 @@ const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth24Plus;
 const SHADER_SOURCE: &str = include_str!("battlefield.wgsl");
 const INSTANCE_ATTRIBUTES: [wgpu::VertexAttribute; 3] =
     wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Float32x4];
-const CHARACTER_VERTEX_ATTRIBUTES: [wgpu::VertexAttribute; 2] =
-    wgpu::vertex_attr_array![3 => Float32x4, 4 => Float32x4];
-const CHARACTER_INSTANCE_ATTRIBUTES: [wgpu::VertexAttribute; 2] =
-    wgpu::vertex_attr_array![5 => Float32x4, 6 => Float32x4];
+const CHARACTER_VERTEX_ATTRIBUTES: [wgpu::VertexAttribute; 3] =
+    wgpu::vertex_attr_array![3 => Float32x4, 4 => Float32x4, 9 => Float32x4];
+const CHARACTER_INSTANCE_ATTRIBUTES: [wgpu::VertexAttribute; 5] = wgpu::vertex_attr_array![
+    5 => Float32x4,
+    6 => Float32x4,
+    10 => Float32x4,
+    11 => Float32x4,
+    12 => Float32x4
+];
 
 #[repr(C)]
 #[derive(Copy, Clone, Debug, PartialEq, Pod, Zeroable)]
@@ -372,27 +381,43 @@ const fn flag(value: bool) -> f32 {
 struct GpuCharacterInstance {
     origin_side: [f32; 4],
     visual: [f32; 4],
+    /// Body basis X; `w` lifts the left sole.
+    axis_x_left_lift: [f32; 4],
+    /// Body basis Y; `w` lifts the right sole.
+    axis_y_right_lift: [f32; 4],
+    /// Body basis Z (front); `w` selects the pose palette entry.
+    axis_z_pose: [f32; 4],
 }
 
 impl GpuCharacterInstance {
     fn new(
-        center: [f32; 3],
+        presentation: SoldierPresentation,
         side: BattleSide,
         routed: bool,
         selected: bool,
         order_preview: bool,
     ) -> Self {
+        let [axis_x, axis_y, axis_z] = presentation.axes;
+        let [left_lift, right_lift] = presentation.foot_lift_mm;
         Self {
             origin_side: [
-                center[0],
-                center[1] - SOLDIER_CENTER_Y_MM,
-                center[2],
+                presentation.origin[0],
+                presentation.origin[1],
+                presentation.origin[2],
                 match side {
                     BattleSide::Attacker => 0.0,
                     BattleSide::Defender => 1.0,
                 },
             ],
             visual: [flag(routed), flag(selected), flag(order_preview), 0.0],
+            axis_x_left_lift: [axis_x[0], axis_x[1], axis_x[2], left_lift],
+            axis_y_right_lift: [axis_y[0], axis_y[1], axis_y[2], right_lift],
+            axis_z_pose: [
+                axis_z[0],
+                axis_z[1],
+                axis_z[2],
+                presentation.pose_index as f32,
+            ],
         }
     }
 }
@@ -403,16 +428,39 @@ struct CharacterGpuBatch {
     instance_buffer: wgpu::Buffer,
     instance_capacity: usize,
     instance_count: u32,
+    _pose_buffer: wgpu::Buffer,
+    pose_bind_group: wgpu::BindGroup,
 }
 
 impl CharacterGpuBatch {
-    fn new(device: &wgpu::Device, label: &str, vertices: &[CharacterVertex]) -> Self {
+    fn new(
+        device: &wgpu::Device,
+        label: &str,
+        vertices: &[CharacterVertex],
+        pose_palette: &PosePaletteUniform,
+        pose_layout: &wgpu::BindGroupLayout,
+    ) -> Self {
         let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some(label),
             contents: bytemuck::cast_slice(vertices),
             usage: wgpu::BufferUsages::VERTEX,
         });
+        let pose_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Medieval character locomotion pose palette"),
+            contents: bytemuck::bytes_of(pose_palette),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        let pose_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Medieval character locomotion pose bind group"),
+            layout: pose_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: pose_buffer.as_entire_binding(),
+            }],
+        });
         Self {
+            _pose_buffer: pose_buffer,
+            pose_bind_group,
             vertex_buffer,
             vertex_count: u32::try_from(vertices.len())
                 .expect("character mesh vertex count fits in u32"),
@@ -555,6 +603,7 @@ pub struct GpuBattleRenderer {
     instance_capacity: usize,
     world_instance_count: u32,
     character_batches: [CharacterGpuBatch; 3],
+    rigs: [SoldierRig; 3],
     instance_count: u32,
     camera: Camera3d,
     battlefield: FlatBattlefield,
@@ -632,15 +681,44 @@ impl GpuBattleRenderer {
         let instance_buffer = create_world_instance_buffer(device, INITIAL_INSTANCE_CAPACITY);
         let sky_pipeline = create_sky_pipeline(device, target_format, &pipeline_layout, &shader);
         let pipeline = create_world_pipeline(device, target_format, &pipeline_layout, &shader);
+        let pose_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("Medieval character locomotion pose layout"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            }],
+        });
+        let character_pipeline_layout =
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("Medieval character pipeline layout"),
+                bind_group_layouts: &[Some(&camera_layout), Some(&pose_layout)],
+                immediate_size: 0,
+            });
         let character_pipeline =
-            create_character_pipeline(device, target_format, &pipeline_layout, &shader);
+            create_character_pipeline(device, target_format, &character_pipeline_layout, &shader);
         let terrain_pipeline =
             create_terrain_pipeline(device, target_format, &pipeline_layout, &shader);
+        let character_batch = |label, mesh: &CharacterMeshAsset| {
+            CharacterGpuBatch::new(
+                device,
+                label,
+                &mesh.vertices,
+                &mesh.rig.pose_palette(),
+                &pose_layout,
+            )
+        };
         let character_batches = [
-            CharacterGpuBatch::new(device, "Medieval soldier mesh", &assets.soldier.vertices),
-            CharacterGpuBatch::new(device, "Medieval archer mesh", &assets.archer.vertices),
-            CharacterGpuBatch::new(device, "Medieval knight mesh", &assets.knight.vertices),
+            character_batch("Medieval soldier mesh", &assets.soldier),
+            character_batch("Medieval archer mesh", &assets.archer),
+            character_batch("Medieval knight mesh", &assets.knight),
         ];
+        let rigs = assets.rigs();
         Self {
             device: device.clone(),
             queue: None,
@@ -656,6 +734,7 @@ impl GpuBattleRenderer {
             instance_capacity: INITIAL_INSTANCE_CAPACITY,
             world_instance_count: 0,
             character_batches,
+            rigs,
             instance_count: 0,
             camera,
             battlefield,
@@ -672,7 +751,7 @@ impl GpuBattleRenderer {
     ) {
         self.terrain_batch
             .upload(device, queue, snapshot.terrain, snapshot.battlefield);
-        let instances = gpu_instances(snapshot);
+        let instances = gpu_instances(snapshot, &self.rigs);
         if instances.world.len() > self.instance_capacity {
             self.instance_capacity = instances.world.len().next_power_of_two();
             self.instance_buffer = create_world_instance_buffer(device, self.instance_capacity);
@@ -784,6 +863,7 @@ impl GpuBattleRenderer {
                 continue;
             }
             pass.set_vertex_buffer(0, batch.vertex_buffer.slice(..));
+            pass.set_bind_group(1, &batch.pose_bind_group, &[]);
             pass.set_vertex_buffer(1, batch.instance_buffer.slice(..));
             pass.draw(0..batch.vertex_count, 0..batch.instance_count);
         }
@@ -821,7 +901,15 @@ fn create_sky_pipeline(
             buffers: &[],
         },
         primitive: wgpu::PrimitiveState::default(),
-        depth_stencil: None,
+        // The backdrop shares the depth-attached tactical pass but never
+        // tests or writes depth.
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: DEPTH_FORMAT,
+            depth_write_enabled: Some(false),
+            depth_compare: Some(wgpu::CompareFunction::Always),
+            stencil: wgpu::StencilState::default(),
+            bias: wgpu::DepthBiasState::default(),
+        }),
         multisample: wgpu::MultisampleState::default(),
         fragment: Some(wgpu::FragmentState {
             module: shader,
@@ -838,7 +926,7 @@ fn create_sky_pipeline(
     })
 }
 
-fn gpu_instances(snapshot: &BattleRenderSnapshot) -> GpuSceneInstances {
+fn gpu_instances(snapshot: &BattleRenderSnapshot, rigs: &[SoldierRig; 3]) -> GpuSceneInstances {
     let deployment_capacity = (2 * TERRAIN_GRID_SIZE) as usize;
     let forest_capacity =
         snapshot.forest_cells.len() * FOREST_TREES_PER_CELL as usize * FOREST_PARTS_PER_TREE;
@@ -971,15 +1059,28 @@ fn gpu_instances(snapshot: &BattleRenderSnapshot) -> GpuSceneInstances {
             Some(UnitKind::Knights) => 2,
             Some(UnitKind::Levy | UnitKind::Spearmen) | None => 0,
         };
-        characters[archetype].extend(unit.soldier_centers_mm.iter().map(|center| {
-            GpuCharacterInstance::new(
-                *center,
-                unit.side,
-                unit.routed,
-                unit.selected,
-                unit.order_preview,
-            )
-        }));
+        let gait = unit_gait(unit);
+        let rig = &rigs[archetype];
+        characters[archetype].extend(unit.soldier_centers_mm.iter().enumerate().map(
+            |(index, center)| {
+                let phase = soldier_phase(unit, gait.locomotion, snapshot.tick, index);
+                let presentation = present_soldier(
+                    snapshot.terrain,
+                    snapshot.battlefield,
+                    rig,
+                    gait,
+                    *center,
+                    phase,
+                );
+                GpuCharacterInstance::new(
+                    presentation,
+                    unit.side,
+                    unit.routed,
+                    unit.selected,
+                    unit.order_preview,
+                )
+            },
+        ));
     }
 
     GpuSceneInstances { world, characters }
@@ -1170,6 +1271,84 @@ mod tests {
     use crate::{BattleRenderSnapshot, RenderViewState};
     use medieval_core::{BattlePoint, FlatBattlefield, Formation, TacticalBattle, TacticalUnit};
 
+    fn test_rigs() -> [SoldierRig; 3] {
+        CharacterAssetPack::load().unwrap().rigs()
+    }
+
+    #[test]
+    fn battlefield_shader_validates_with_the_pose_palette_contract() {
+        let module = wgpu::naga::front::wgsl::parse_str(SHADER_SOURCE).unwrap();
+        wgpu::naga::valid::Validator::new(
+            wgpu::naga::valid::ValidationFlags::all(),
+            wgpu::naga::valid::Capabilities::empty(),
+        )
+        .validate(&module)
+        .unwrap();
+        assert!(SHADER_SOURCE.contains(&format!(
+            "array<vec4<f32>, {}>",
+            crate::soldier_motion::POSE_PALETTE_VEC4S
+        )));
+        assert!(SHADER_SOURCE.contains(&format!(
+            "* {}u + joint",
+            crate::soldier_motion::JOINT_COUNT
+        )));
+    }
+
+    #[test]
+    fn character_instances_carry_gait_pose_and_terrain_contact() {
+        let unit = TacticalUnit::new(
+            "attacker",
+            BattleSide::Attacker,
+            12,
+            BattlePoint::new(25_000, 50_000),
+            Formation::Line { files: 6 },
+            100,
+        );
+        let mut battle = TacticalBattle::new(
+            FlatBattlefield::new(100_000, 100_000),
+            vec![
+                unit,
+                TacticalUnit::new(
+                    "defender",
+                    BattleSide::Defender,
+                    10,
+                    BattlePoint::new(95_000, 95_000),
+                    Formation::Line { files: 5 },
+                    100,
+                ),
+            ],
+        )
+        .unwrap()
+        .start();
+        battle
+            .issue_move_order(medieval_core::MovementOrder {
+                unit_id: "attacker".to_owned(),
+                destination: BattlePoint::new(40_000, 50_000),
+            })
+            .unwrap();
+        let snapshot =
+            BattleRenderSnapshot::capture(&battle, &RenderViewState::fit(battle.battlefield()));
+        let characters: Vec<_> = gpu_instances(&snapshot, &test_rigs()).characters[0]
+            .iter()
+            .copied()
+            .filter(|instance| instance.origin_side[3] == 0.0)
+            .collect();
+        assert_eq!(characters.len(), 12);
+        let walk = crate::soldier_motion::pose_index(crate::soldier_motion::Locomotion::Walk, 0);
+        for instance in &characters {
+            let pose = instance.axis_z_pose[3] as u32;
+            assert!((walk..walk + crate::soldier_motion::POSE_PHASES as u32).contains(&pose));
+            // Attackers march east: body front follows the core heading.
+            assert!(instance.axis_z_pose[0] > 0.98);
+        }
+        // The formation straddles a mountain-pass terrace at x = 25 m.
+        assert!(characters.iter().any(|instance| {
+            instance.axis_x_left_lift[3] > 0.0
+                || instance.axis_y_right_lift[3] > 0.0
+                || instance.axis_y_right_lift[1] < 0.9999
+        }));
+    }
+
     #[test]
     fn facing_markers_project_core_direction() {
         for facing in [medieval_core::Facing::east(), medieval_core::Facing::west()] {
@@ -1187,7 +1366,7 @@ mod tests {
             let snapshot =
                 BattleRenderSnapshot::capture(&battle, &RenderViewState::fit(battle.battlefield()));
             let anchor = snapshot.units[0].interaction_anchor_mm();
-            let batch = gpu_instances(&snapshot);
+            let batch = gpu_instances(&snapshot, &test_rigs());
             let markers: Vec<_> = batch
                 .world
                 .iter()
@@ -1239,7 +1418,7 @@ mod tests {
         for (unit, kind) in snapshot.units.iter().zip(kinds) {
             assert_eq!(unit.unit_kind, kind);
         }
-        let batch = gpu_instances(&snapshot);
+        let batch = gpu_instances(&snapshot, &test_rigs());
         assert_eq!(batch.characters.map(|instances| instances.len()), [6, 2, 2]);
     }
 
@@ -1260,7 +1439,7 @@ mod tests {
         let snapshot =
             BattleRenderSnapshot::capture(&battle, &RenderViewState::fit(battle.battlefield()));
         assert_eq!(
-            gpu_instances(&snapshot).world.len(),
+            gpu_instances(&snapshot, &test_rigs()).world.len(),
             1 + (2 * TERRAIN_GRID_SIZE) as usize
                 + snapshot.forest_cells.len()
                     * FOREST_TREES_PER_CELL as usize
@@ -1268,9 +1447,12 @@ mod tests {
                 + snapshot.river_cells.len()
                 + 80
         );
-        assert_eq!(gpu_instances(&snapshot).characters[0].len(), 80);
         assert_eq!(
-            gpu_instances(&snapshot)
+            gpu_instances(&snapshot, &test_rigs()).characters[0].len(),
+            80
+        );
+        assert_eq!(
+            gpu_instances(&snapshot, &test_rigs())
                 .world
                 .iter()
                 .filter(|instance| instance.center_material[3] == 18.0)
@@ -1334,7 +1516,7 @@ mod tests {
             9.0,
         )
         .len();
-        let instances = gpu_instances(&snapshot);
+        let instances = gpu_instances(&snapshot, &test_rigs());
         assert!(expected_wall_count > siege.wall_segments.len());
         assert!(expected_gate_count > 1);
         assert_eq!(
@@ -1391,7 +1573,7 @@ mod tests {
         battle.open_siege_gate().unwrap();
         let open = BattleRenderSnapshot::capture(&battle, &view);
         assert_eq!(
-            gpu_instances(&open)
+            gpu_instances(&open, &test_rigs())
                 .world
                 .iter()
                 .filter(|instance| instance.center_material[3] == 10.0)

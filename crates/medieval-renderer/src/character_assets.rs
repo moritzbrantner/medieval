@@ -3,6 +3,10 @@ use std::collections::BTreeMap;
 use bytemuck::{Pod, Zeroable};
 use serde::Deserialize;
 
+use crate::soldier_motion::{
+    JOINT_LEFT_LEG, JOINT_RIGHT_LEG, LimbBounds, SoldierRig, joint_for_group,
+};
+
 const SOLDIER_OBJ: &str = include_str!("../assets/characters/soldier.obj");
 const ARCHER_OBJ: &str = include_str!("../assets/characters/archer.obj");
 const KNIGHT_OBJ: &str = include_str!("../assets/characters/knight.obj");
@@ -22,6 +26,8 @@ const MATERIAL_ROLES: [&str; 7] = [
 pub(crate) struct CharacterVertex {
     pub(crate) position_role: [f32; 4],
     pub(crate) normal_padding: [f32; 4],
+    /// Rigid skin: joint index, sole-lift weight (1 at the sole, 0 at the hip).
+    pub(crate) skin: [f32; 4],
 }
 
 #[repr(C)]
@@ -32,6 +38,7 @@ pub(crate) struct CharacterPaletteUniform {
 
 pub(crate) struct CharacterMeshAsset {
     pub(crate) vertices: Vec<CharacterVertex>,
+    pub(crate) rig: SoldierRig,
 }
 
 pub(crate) struct CharacterAssetPack {
@@ -86,6 +93,16 @@ impl CharacterAssetPack {
     }
 }
 
+impl CharacterAssetPack {
+    pub(crate) fn rigs(&self) -> [SoldierRig; 3] {
+        [
+            self.soldier.rig.clone(),
+            self.archer.rig.clone(),
+            self.knight.rig.clone(),
+        ]
+    }
+}
+
 fn binding<'a>(
     manifest: &'a MaterialManifest,
     archetype: &str,
@@ -130,6 +147,7 @@ fn load_character_mesh(
     let asset = three_d_formats::load_obj(source.as_bytes())
         .map_err(|error| format!("invalid packaged {archetype} geometry: {error}"))?;
     let mut vertices = Vec::new();
+    let mut limbs = LimbBounds::default();
     for asset_mesh in asset.meshes() {
         let group = asset_mesh
             .name()
@@ -138,6 +156,16 @@ fn load_character_mesh(
             .get(group)
             .ok_or_else(|| format!("{archetype} mesh {group} has no material binding"))?;
         let role = material_role(material)?;
+        let joint = joint_for_group(group)
+            .ok_or_else(|| format!("{archetype} mesh {group} has no rig joint"))?;
+        let limb = match group {
+            "left-leg" => Some(&mut limbs.left_leg),
+            "right-leg" => Some(&mut limbs.right_leg),
+            "left-arm" => Some(&mut limbs.left_arm),
+            "right-arm" => Some(&mut limbs.right_arm),
+            _ => None,
+        };
+        let first_vertex = vertices.len();
         for primitive in asset_mesh.primitives() {
             let mesh = primitive.mesh();
             for triangle_index in 0..mesh.triangle_count() {
@@ -152,15 +180,38 @@ fn load_character_mesh(
                     vertices.push(CharacterVertex {
                         position_role: [point.x, point.y, point.z, role as f32],
                         normal_padding: [normal.x, normal.y, normal.z, 0.0],
+                        skin: [joint as f32, 0.0, 0.0, 0.0],
                     });
                 }
             }
+        }
+        if let Some(limb) = limb {
+            *limb = vertices[first_vertex..]
+                .iter()
+                .map(|vertex| {
+                    let [x, y, z, _] = vertex.position_role;
+                    ([x, y, z], [x, y, z])
+                })
+                .reduce(|(min, max), (point, _)| {
+                    (
+                        std::array::from_fn(|axis| min[axis].min(point[axis])),
+                        std::array::from_fn(|axis| max[axis].max(point[axis])),
+                    )
+                });
         }
     }
     if vertices.is_empty() {
         return Err(format!("{archetype} packaged asset contains no triangles"));
     }
-    Ok(CharacterMeshAsset { vertices })
+    let rig = SoldierRig::from_limb_bounds(archetype, limbs)?;
+    let leg_length = rig.leg_length_mm();
+    for vertex in &mut vertices {
+        let joint = vertex.skin[0] as usize;
+        if joint == JOINT_LEFT_LEG || joint == JOINT_RIGHT_LEG {
+            vertex.skin[1] = (1.0 - vertex.position_role[1] / leg_length).clamp(0.0, 1.0);
+        }
+    }
+    Ok(CharacterMeshAsset { vertices, rig })
 }
 
 fn material_role(material: &str) -> Result<usize, String> {
