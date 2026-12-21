@@ -2,6 +2,7 @@ mod camera;
 mod character_assets;
 mod gpu;
 mod scene;
+mod soldier_motion;
 mod terrain;
 
 pub use camera::{Camera3d, ViewportRay};
