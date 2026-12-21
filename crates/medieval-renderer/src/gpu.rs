@@ -9,8 +9,9 @@ use wgpu::util::DeviceExt;
 
 use crate::{
     BattleRenderSnapshot, Camera3d, RenderSiegeArea, RenderSiegeCapture, RenderSiegeEngine,
-    RenderSiegeTower, TerrainMesh, TerrainVertex,
+    RenderSiegeTower, RenderUnitInstance, TerrainMesh, TerrainVertex,
     character_assets::{CavalryPackage, CharacterAssetPack, CharacterMeshAsset, CharacterVertex},
+    heraldry::{HeraldryPackage, side_index},
     soldier_motion::{
         AnimationState, POSE_PALETTE_BLOCKS, PosePaletteUniform, SoldierPresentation, SoldierRig,
         combat_stance, engagement_approach, fallen_soldiers, present_soldier, soldier_animation,
@@ -39,6 +40,15 @@ const SIEGE_CAPTURE_PROGRESS_HEIGHT_SCALE: f32 = 2.0;
 const SIEGE_ENGINE_BODY_HEIGHT_MM: f32 = 1_400.0;
 const SIEGE_ENGINE_ARM_HEIGHT_MM: f32 = 4_200.0;
 const SIEGE_ENGINE_SHOT_EFFECT_TICKS: u64 = 10;
+/// Presentation-only unit standard proportions.
+const BANNER_POLE_HEIGHT_MM: f32 = 4_600.0;
+const BANNER_POLE_HALF_WIDTH_MM: f32 = 45.0;
+const BANNER_FLAG_HALF_LENGTH_MM: f32 = 650.0;
+const BANNER_FLAG_HALF_HEIGHT_MM: f32 = 450.0;
+const BANNER_FLAG_HALF_THICKNESS_MM: f32 = 20.0;
+/// World material IDs from here up are banner flags; the offset is the
+/// heraldry code. Must match `BANNER_MATERIAL_BASE` in the shader.
+const BANNER_MATERIAL_BASE: f32 = 32.0;
 const CUBE_VERTEX_COUNT: u32 = 36;
 const INITIAL_INSTANCE_CAPACITY: usize = 256;
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth24Plus;
@@ -180,6 +190,60 @@ impl GpuWorldInstance {
             ],
             visual: [0.0; 4],
         }
+    }
+
+    /// A unit standard: a pole at the unit anchor and a flag showing the
+    /// side's heraldry, streaming back from the pole along the core facing.
+    fn unit_banner(unit: &RenderUnitInstance, heraldry_code: u32) -> [Self; 2] {
+        let [x, _, z] = unit.interaction_anchor_mm();
+        let ground = unit.terrain_elevation_mm;
+        let (dx, dz) = unit.facing.map_or((1.0, 0.0), |facing| {
+            let [x, y] = facing.direction();
+            (x as f32, y as f32)
+        });
+        // World instances are axis aligned: the flag lies along the dominant
+        // facing axis, trailing behind the pole.
+        let along_x = dx.abs() >= dz.abs();
+        let back = if along_x { -dx.signum() } else { -dz.signum() };
+        let flag_center_offset = back * (BANNER_FLAG_HALF_LENGTH_MM + BANNER_POLE_HALF_WIDTH_MM);
+        let flag_y = ground + BANNER_POLE_HEIGHT_MM - BANNER_FLAG_HALF_HEIGHT_MM - 60.0;
+        let (flag_x, flag_z, half_x, half_z) = if along_x {
+            (
+                x + flag_center_offset,
+                z,
+                BANNER_FLAG_HALF_LENGTH_MM,
+                BANNER_FLAG_HALF_THICKNESS_MM,
+            )
+        } else {
+            (
+                x,
+                z + flag_center_offset,
+                BANNER_FLAG_HALF_THICKNESS_MM,
+                BANNER_FLAG_HALF_LENGTH_MM,
+            )
+        };
+        [
+            Self {
+                center_material: [x, ground + BANNER_POLE_HEIGHT_MM / 2.0, z, 17.0],
+                half_extent_routed: [
+                    BANNER_POLE_HALF_WIDTH_MM,
+                    BANNER_POLE_HEIGHT_MM / 2.0,
+                    BANNER_POLE_HALF_WIDTH_MM,
+                    0.0,
+                ],
+                visual: [0.0; 4],
+            },
+            Self {
+                center_material: [
+                    flag_x,
+                    flag_y,
+                    flag_z,
+                    BANNER_MATERIAL_BASE + heraldry_code as f32,
+                ],
+                half_extent_routed: [half_x, BANNER_FLAG_HALF_HEIGHT_MM, half_z, 0.0],
+                visual: [0.0; 4],
+            },
+        ]
     }
 
     fn soldier_shadow(center: [f32; 3]) -> Self {
@@ -396,6 +460,7 @@ impl GpuCharacterInstance {
     fn new(
         presentation: SoldierPresentation,
         side: BattleSide,
+        heraldry_code: u32,
         routed: bool,
         selected: bool,
         order_preview: bool,
@@ -412,7 +477,12 @@ impl GpuCharacterInstance {
                     BattleSide::Defender => 1.0,
                 },
             ],
-            visual: [flag(routed), flag(selected), flag(order_preview), 0.0],
+            visual: [
+                flag(routed),
+                flag(selected),
+                flag(order_preview),
+                heraldry_code as f32,
+            ],
             axis_x_left_lift: [axis_x[0], axis_x[1], axis_x[2], left_lift],
             axis_y_right_lift: [axis_y[0], axis_y[1], axis_y[2], right_lift],
             axis_z_pose: [
@@ -611,6 +681,7 @@ pub struct GpuBattleRenderer {
     world_instance_count: u32,
     character_batches: [CharacterGpuBatch; 3],
     rigs: [SoldierRig; 3],
+    heraldry: HeraldryPackage,
     cavalry_package: CavalryPackage,
     instance_count: u32,
     camera: Camera3d,
@@ -745,6 +816,7 @@ impl GpuBattleRenderer {
             world_instance_count: 0,
             character_batches,
             rigs,
+            heraldry: assets.heraldry.clone(),
             cavalry_package: assets.cavalry_package.clone(),
             instance_count: 0,
             camera,
@@ -762,7 +834,7 @@ impl GpuBattleRenderer {
     ) {
         self.terrain_batch
             .upload(device, queue, snapshot.terrain, snapshot.battlefield);
-        let instances = gpu_instances(snapshot, &self.rigs);
+        let instances = gpu_instances(snapshot, &self.rigs, &self.heraldry);
         if instances.world.len() > self.instance_capacity {
             self.instance_capacity = instances.world.len().next_power_of_two();
             self.instance_buffer = create_world_instance_buffer(device, self.instance_capacity);
@@ -949,7 +1021,12 @@ fn create_sky_pipeline(
     })
 }
 
-fn gpu_instances(snapshot: &BattleRenderSnapshot, rigs: &[SoldierRig; 3]) -> GpuSceneInstances {
+fn gpu_instances(
+    snapshot: &BattleRenderSnapshot,
+    rigs: &[SoldierRig; 3],
+    heraldry: &HeraldryPackage,
+) -> GpuSceneInstances {
+    let heraldry_codes = heraldry.side_codes(&snapshot.side_presentation);
     let deployment_capacity = (2 * TERRAIN_GRID_SIZE) as usize;
     let forest_capacity =
         snapshot.forest_cells.len() * FOREST_TREES_PER_CELL as usize * FOREST_PARTS_PER_TREE;
@@ -969,7 +1046,8 @@ fn gpu_instances(snapshot: &BattleRenderSnapshot, rigs: &[SoldierRig; 3]) -> Gpu
             + forest_capacity
             + river_capacity
             + siege_capacity
-            + soldier_capacity,
+            + soldier_capacity
+            + 2 * snapshot.units.len(),
     );
     world.push(GpuWorldInstance::landscape_apron(snapshot.battlefield));
     for cell in &snapshot.river_cells {
@@ -1049,6 +1127,12 @@ fn gpu_instances(snapshot: &BattleRenderSnapshot, rigs: &[SoldierRig; 3]) -> Gpu
 
     // Facing is supplied by the core. Floating point only places visible markers.
     for unit in &snapshot.units {
+        if !unit.routed {
+            world.extend(GpuWorldInstance::unit_banner(
+                unit,
+                heraldry_codes[side_index(unit.side)],
+            ));
+        }
         world.extend(
             unit.soldier_centers_mm
                 .iter()
@@ -1117,6 +1201,7 @@ fn gpu_instances(snapshot: &BattleRenderSnapshot, rigs: &[SoldierRig; 3]) -> Gpu
                 GpuCharacterInstance::new(
                     present(state, *center, phase),
                     unit.side,
+                    heraldry_codes[side_index(unit.side)],
                     unit.routed,
                     unit.selected,
                     unit.order_preview,
@@ -1128,6 +1213,7 @@ fn gpu_instances(snapshot: &BattleRenderSnapshot, rigs: &[SoldierRig; 3]) -> Gpu
                 GpuCharacterInstance::new(
                     present(AnimationState::Death, center, phase),
                     unit.side,
+                    heraldry_codes[side_index(unit.side)],
                     false,
                     false,
                     false,
@@ -1328,6 +1414,10 @@ mod tests {
         CharacterAssetPack::load().unwrap().rigs()
     }
 
+    fn test_heraldry() -> HeraldryPackage {
+        HeraldryPackage::packaged().unwrap()
+    }
+
     #[test]
     fn battlefield_shader_validates_with_the_pose_palette_contract() {
         let module = wgpu::naga::front::wgsl::parse_str(SHADER_SOURCE).unwrap();
@@ -1405,7 +1495,7 @@ mod tests {
 
         // In contact: the frontage fights, the rank behind waits ready.
         let snapshot = engaged(51_000);
-        let instances = gpu_instances(&snapshot, &test_rigs());
+        let instances = gpu_instances(&snapshot, &test_rigs(), &test_heraldry());
         let expected = |front| {
             let mut states = vec![front; 6];
             states.extend([AnimationState::Ready; 6]);
@@ -1422,7 +1512,7 @@ mod tests {
 
         // Still closing: the attacker marches and the defender is not yet engaged.
         let snapshot = engaged(80_000);
-        let instances = gpu_instances(&snapshot, &test_rigs());
+        let instances = gpu_instances(&snapshot, &test_rigs(), &test_heraldry());
         assert!(
             character_states(&instances, 0.0)
                 .iter()
@@ -1440,7 +1530,10 @@ mod tests {
             tick: snapshot.tick,
             center_mm: [52_000.0, 900.0, 50_000.0],
         }];
-        let defenders = character_states(&gpu_instances(&snapshot, &test_rigs()), 1.0);
+        let defenders = character_states(
+            &gpu_instances(&snapshot, &test_rigs(), &test_heraldry()),
+            1.0,
+        );
         assert_eq!(defenders.len(), 13);
         assert_eq!(defenders[12], AnimationState::Death);
     }
@@ -1479,7 +1572,8 @@ mod tests {
             .unwrap();
         let snapshot =
             BattleRenderSnapshot::capture(&battle, &RenderViewState::fit(battle.battlefield()));
-        let characters: Vec<_> = gpu_instances(&snapshot, &test_rigs()).characters[0]
+        let characters: Vec<_> = gpu_instances(&snapshot, &test_rigs(), &test_heraldry())
+            .characters[0]
             .iter()
             .copied()
             .filter(|instance| instance.origin_side[3] == 0.0)
@@ -1518,7 +1612,7 @@ mod tests {
             let snapshot =
                 BattleRenderSnapshot::capture(&battle, &RenderViewState::fit(battle.battlefield()));
             let anchor = snapshot.units[0].interaction_anchor_mm();
-            let batch = gpu_instances(&snapshot, &test_rigs());
+            let batch = gpu_instances(&snapshot, &test_rigs(), &test_heraldry());
             let markers: Vec<_> = batch
                 .world
                 .iter()
@@ -1534,6 +1628,97 @@ mod tests {
             }
             assert_eq!(battle.units()[0].facing(), Some(facing));
         }
+    }
+
+    #[test]
+    fn campaign_factions_project_their_heraldry_onto_soldiers_and_banners() {
+        use medieval_core::{TacticalBattleSeed, TacticalForceSeed, TacticalUnitSeed};
+        let force = |faction: &str| TacticalForceSeed {
+            faction_id: faction.to_owned(),
+            source_army_ids: vec![format!("{faction}-main")],
+            source_armies: None,
+            units: vec![TacticalUnitSeed {
+                kind: UnitKind::Spearmen,
+                soldiers: 24,
+            }],
+        };
+        let seed = TacticalBattleSeed {
+            turn: 1,
+            attacker_army_id: "england-main".to_owned(),
+            from_province: "normandy".to_owned(),
+            target_province: "paris".to_owned(),
+            battlefield_profile: Default::default(),
+            attacker: force("england"),
+            defender: force("france"),
+        };
+        let battle =
+            TacticalBattle::from_campaign_seed(FlatBattlefield::new(120_000, 80_000), seed)
+                .unwrap();
+        let snapshot =
+            BattleRenderSnapshot::capture(&battle, &RenderViewState::fit(battle.battlefield()));
+        let heraldry = test_heraldry();
+        let england = heraldry
+            .code("england-gules-or", "england-three-bars")
+            .unwrap() as f32;
+        let france = heraldry.code("france-azure-or", "france-seme").unwrap() as f32;
+        let instances = gpu_instances(&snapshot, &test_rigs(), &heraldry);
+        for character in &instances.characters[0] {
+            let expected = if character.origin_side[3] == 0.0 {
+                england
+            } else {
+                france
+            };
+            assert_eq!(character.visual[3], expected);
+        }
+        let flags: Vec<f32> = instances
+            .world
+            .iter()
+            .map(|instance| instance.center_material[3])
+            .filter(|material| *material >= BANNER_MATERIAL_BASE)
+            .collect();
+        assert_eq!(flags.len(), snapshot.units.len());
+        assert!(flags.contains(&(BANNER_MATERIAL_BASE + england)));
+        assert!(flags.contains(&(BANNER_MATERIAL_BASE + france)));
+
+        // A sandbox battle has no factions: both sides use the field defaults.
+        let sandbox = BattleRenderSnapshot {
+            side_presentation: [None, None],
+            ..snapshot
+        };
+        let codes = heraldry.side_codes(&sandbox.side_presentation);
+        assert!(
+            gpu_instances(&sandbox, &test_rigs(), &heraldry).characters[0]
+                .iter()
+                .all(|character| codes.contains(&(character.visual[3] as u32)))
+        );
+    }
+
+    #[test]
+    fn routed_units_lower_their_banner() {
+        let unit = |routed| {
+            let battle = TacticalBattle::new(
+                FlatBattlefield::new(100_000, 100_000),
+                vec![TacticalUnit::new(
+                    "attacker",
+                    BattleSide::Attacker,
+                    4,
+                    BattlePoint::new(30_000, 50_000),
+                    Formation::Line { files: 2 },
+                    1_000,
+                )],
+            )
+            .unwrap();
+            let mut snapshot =
+                BattleRenderSnapshot::capture(&battle, &RenderViewState::fit(battle.battlefield()));
+            snapshot.units[0].routed = routed;
+            gpu_instances(&snapshot, &test_rigs(), &test_heraldry())
+                .world
+                .iter()
+                .filter(|instance| instance.center_material[3] >= BANNER_MATERIAL_BASE)
+                .count()
+        };
+        assert_eq!(unit(false), 1);
+        assert_eq!(unit(true), 0);
     }
 
     #[test]
@@ -1570,7 +1755,7 @@ mod tests {
         for (unit, kind) in snapshot.units.iter().zip(kinds) {
             assert_eq!(unit.unit_kind, kind);
         }
-        let batch = gpu_instances(&snapshot, &test_rigs());
+        let batch = gpu_instances(&snapshot, &test_rigs(), &test_heraldry());
         assert_eq!(batch.characters.map(|instances| instances.len()), [6, 2, 2]);
     }
 
@@ -1591,20 +1776,24 @@ mod tests {
         let snapshot =
             BattleRenderSnapshot::capture(&battle, &RenderViewState::fit(battle.battlefield()));
         assert_eq!(
-            gpu_instances(&snapshot, &test_rigs()).world.len(),
+            gpu_instances(&snapshot, &test_rigs(), &test_heraldry())
+                .world
+                .len(),
             1 + (2 * TERRAIN_GRID_SIZE) as usize
                 + snapshot.forest_cells.len()
                     * FOREST_TREES_PER_CELL as usize
                     * FOREST_PARTS_PER_TREE
                 + snapshot.river_cells.len()
                 + 80
+                // The unit standard: pole and flag.
+                + 2
         );
         assert_eq!(
-            gpu_instances(&snapshot, &test_rigs()).characters[0].len(),
+            gpu_instances(&snapshot, &test_rigs(), &test_heraldry()).characters[0].len(),
             80
         );
         assert_eq!(
-            gpu_instances(&snapshot, &test_rigs())
+            gpu_instances(&snapshot, &test_rigs(), &test_heraldry())
                 .world
                 .iter()
                 .filter(|instance| instance.center_material[3] == 18.0)
@@ -1644,7 +1833,9 @@ mod tests {
             + (2 * TERRAIN_GRID_SIZE) as usize
             + snapshot.forest_cells.len() * FOREST_TREES_PER_CELL as usize * FOREST_PARTS_PER_TREE
             + snapshot.river_cells.len()
-            + 2;
+            + 2
+            // One standard (pole and flag) per unit.
+            + 2 * 2;
         let siege = snapshot.siege.clone().expect("siege snapshot");
         let expected_wall_count = siege
             .wall_segments
@@ -1668,7 +1859,7 @@ mod tests {
             9.0,
         )
         .len();
-        let instances = gpu_instances(&snapshot, &test_rigs());
+        let instances = gpu_instances(&snapshot, &test_rigs(), &test_heraldry());
         assert!(expected_wall_count > siege.wall_segments.len());
         assert!(expected_gate_count > 1);
         assert_eq!(
@@ -1725,7 +1916,7 @@ mod tests {
         battle.open_siege_gate().unwrap();
         let open = BattleRenderSnapshot::capture(&battle, &view);
         assert_eq!(
-            gpu_instances(&open, &test_rigs())
+            gpu_instances(&open, &test_rigs(), &test_heraldry())
                 .world
                 .iter()
                 .filter(|instance| instance.center_material[3] == 10.0)

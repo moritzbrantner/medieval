@@ -1,6 +1,7 @@
 mod camera;
 mod character_assets;
 mod gpu;
+mod heraldry;
 mod scene;
 mod soldier_motion;
 mod terrain;

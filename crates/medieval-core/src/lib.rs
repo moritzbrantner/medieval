@@ -19,6 +19,8 @@ mod formation_orders;
 pub use formation_orders::FormationOrder;
 mod facing;
 pub use facing::{CombatArc, Facing};
+mod faction_presentation;
+pub use faction_presentation::{FactionPresentation, faction_presentation, faction_presentations};
 mod group_orders;
 pub use group_orders::{GroupMovementOrder, MAX_QUEUED_WAYPOINTS, MovementMode, MovementWaypoint};
 mod province_definitions;

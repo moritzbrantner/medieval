@@ -1,0 +1,70 @@
+{
+  "schemaVersion": 1,
+  "id": "medieval-heraldry-package",
+  "recipeVersion": "1",
+  "colorSpace": "srgb",
+  "basePalette": "neutral",
+  "heraldicGroups": [
+    "shield",
+    "rider-shield",
+    "pennon"
+  ],
+  "sides": {
+    "attacker": {
+      "paletteId": "field-burgundy",
+      "heraldryId": "field-chevron"
+    },
+    "defender": {
+      "paletteId": "field-azure",
+      "heraldryId": "field-quarterly"
+    }
+  },
+  "palettes": [
+    {
+      "id": "field-burgundy",
+      "label": "Burgundy and ochre (battles without a campaign faction)",
+      "fieldSrgb8": [116, 34, 48],
+      "chargeSrgb8": [191, 154, 79]
+    },
+    {
+      "id": "field-azure",
+      "label": "Azure and silver (battles without a campaign faction)",
+      "fieldSrgb8": [43, 78, 132],
+      "chargeSrgb8": [210, 211, 215]
+    },
+    {
+      "id": "england-gules-or",
+      "label": "Gules and or",
+      "fieldSrgb8": [158, 32, 38],
+      "chargeSrgb8": [222, 178, 62]
+    },
+    {
+      "id": "france-azure-or",
+      "label": "Azure and or",
+      "fieldSrgb8": [32, 60, 138],
+      "chargeSrgb8": [226, 190, 76]
+    }
+  ],
+  "devices": [
+    {
+      "id": "field-chevron",
+      "division": "chevron",
+      "provenance": "Original field-army device."
+    },
+    {
+      "id": "field-quarterly",
+      "division": "quarterly",
+      "provenance": "Original field-army device."
+    },
+    {
+      "id": "england-three-bars",
+      "division": "barry-three",
+      "provenance": "Original motif inspired by the three lions of the English royal arms under Richard I (c. 1198); an abstraction, not a blazon."
+    },
+    {
+      "id": "france-seme",
+      "division": "seme",
+      "provenance": "Original motif inspired by the Capetian azure seme of fleurs-de-lis of the early thirteenth century; an abstraction, not a blazon."
+    }
+  ]
+}

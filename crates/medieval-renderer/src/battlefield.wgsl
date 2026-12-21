@@ -5,9 +5,14 @@ struct CameraUniform {
     forward_far: vec4<f32>,
 };
 
+// Eight heraldry palette slots of seven material roles each.
 struct CharacterPalette {
-    colors: array<vec4<f32>, 14>,
+    colors: array<vec4<f32>, 56>,
 };
+
+// World material IDs from here up are banner flags; the offset is the
+// heraldry code (palette slot + 16 * division).
+const BANNER_MATERIAL_BASE: f32 = 32.0;
 
 @group(0) @binding(0)
 var<uniform> camera: CameraUniform;
@@ -50,6 +55,7 @@ struct VertexOutput {
     @location(3) selected: f32,
     @location(4) order_preview: f32,
     @location(5) elevation: f32,
+    @location(6) heraldry_uv: vec2<f32>,
 };
 
 struct CharacterVertexInput {
@@ -71,6 +77,8 @@ struct CharacterVertexOutput {
     @location(3) routed: f32,
     @location(4) selected: f32,
     @location(5) order_preview: f32,
+    @location(6) heraldry_uv: vec2<f32>,
+    @location(7) heraldry: f32,
 };
 
 fn cube_vertex(index: u32) -> vec3<f32> {
@@ -173,6 +181,12 @@ fn vs_main(input: VertexInput) -> VertexOutput {
     output.selected = input.visual.x;
     output.order_preview = input.visual.y;
     output.elevation = input.visual.z;
+    output.heraldry_uv = vec2<f32>(-1.0);
+    if input.center_material.w > BANNER_MATERIAL_BASE - 0.5 {
+        // Flags lie along their longer horizontal extent.
+        let along = select(local.z, local.x, input.half_extent_routed.x >= input.half_extent_routed.z);
+        output.heraldry_uv = vec2<f32>(along, local.y) * 0.5 + vec2<f32>(0.5);
+    }
     return output;
 }
 
@@ -210,6 +224,8 @@ fn vs_character(input: CharacterVertexInput) -> CharacterVertexOutput {
     output.routed = input.visual.x;
     output.selected = input.visual.y;
     output.order_preview = input.visual.z;
+    output.heraldry_uv = input.skin.zw;
+    output.heraldry = input.visual.w;
     return output;
 }
 
@@ -219,8 +235,49 @@ fn shade(color: vec3<f32>, normal: vec3<f32>) -> vec4<f32> {
     return vec4<f32>(color * (0.48 + diffuse * 0.52), 1.0);
 }
 
+// Whether `uv` (0..1, v up) lies on the charge of a heraldic division.
+// Divisions follow `DIVISIONS` in heraldry.rs; each one is a distinct shape,
+// so opposing armies differ without relying on hue.
+fn heraldic_charge(division: u32, uv: vec2<f32>) -> bool {
+    let centered = uv - vec2<f32>(0.5);
+    switch division {
+        case 1u: { return uv.x > 0.5; }
+        case 2u: { return uv.y < 0.5; }
+        case 3u: { return abs(centered.x) < 0.11 || abs(centered.y) < 0.11; }
+        case 4u: { return abs(centered.x - centered.y) < 0.13 || abs(centered.x + centered.y) < 0.13; }
+        case 5u: {
+            let peak = 0.78 - 1.1 * abs(centered.x);
+            return uv.y < peak && uv.y > peak - 0.26;
+        }
+        case 6u: { return abs(centered.x + centered.y) < 0.15; }
+        case 7u: { return (uv.x > 0.5) != (uv.y > 0.5); }
+        case 8u: {
+            let band = fract(uv.y * 3.0);
+            return band > 0.32 && band < 0.68;
+        }
+        case 9u: {
+            let cell = fract(uv * vec2<f32>(4.0, 4.0)) - vec2<f32>(0.5);
+            return length(cell) < 0.24;
+        }
+        default: { return false; }
+    }
+}
+
+// Field or charge tincture of a heraldry code at `uv`.
+fn heraldry_tincture(code: u32, uv: vec2<f32>) -> vec3<f32> {
+    let base = (code % 16u) * 7u;
+    if heraldic_charge(code / 16u, clamp(uv, vec2<f32>(0.0), vec2<f32>(1.0))) {
+        return character_palette.colors[base + 1u].rgb;
+    }
+    return character_palette.colors[base].rgb;
+}
+
 @fragment
 fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
+    if input.material > BANNER_MATERIAL_BASE - 0.5 {
+        let code = u32(input.material - BANNER_MATERIAL_BASE + 0.5);
+        return shade(heraldry_tincture(code, input.heraldry_uv), input.normal);
+    }
     if input.material > 17.5 {
         return vec4<f32>(0.04, 0.08, 0.04, 0.30);
     }
@@ -277,8 +334,11 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
 @fragment
 fn fs_character(input: CharacterVertexOutput) -> @location(0) vec4<f32> {
     let role = u32(clamp(input.material_role + 0.5, 0.0, 6.0));
-    let side_offset = select(0u, 7u, input.side > 0.5);
-    var color = character_palette.colors[side_offset + role].rgb;
+    let code = u32(input.heraldry + 0.5);
+    var color = character_palette.colors[(code % 16u) * 7u + role].rgb;
+    if input.heraldry_uv.x >= 0.0 {
+        color = heraldry_tincture(code, input.heraldry_uv);
+    }
     if input.routed > 0.5 {
         color = color * 0.42 + vec3<f32>(0.28, 0.28, 0.28);
     }

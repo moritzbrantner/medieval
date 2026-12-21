@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "factions": [
+    {
+      "factionId": "england",
+      "paletteId": "england-gules-or",
+      "heraldryId": "england-three-bars"
+    },
+    {
+      "factionId": "france",
+      "paletteId": "france-azure-or",
+      "heraldryId": "france-seme"
+    }
+  ]
+}
