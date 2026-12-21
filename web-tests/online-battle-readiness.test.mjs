@@ -254,7 +254,7 @@ test("the controller delegates identity/recovery to LobbySession and readiness w
   assert.match(controller, /new GameCommands\(/);
   assert.match(controller, /await current\.host\(2\)/);
   assert.match(controller, /await current\.join\(code\)/);
-  assert.match(controller, /contentSharing:\s*true/);
+  assert.match(controller, /contentSharing:\s*battleContentSharingEnabled\(\)/);
   assert.match(controller, /readinessSendPending/);
   assert.match(controller, /battleLocationSelect/);
   assert.match(controller, /normalizeBattleLocation/);
@@ -291,11 +291,8 @@ test("vendored multiplayer helpers are exact pinned upstream source copies", asy
     "content-verification.js": "8e7338d06b3b4c26d0067931fb959435548facab",
     "verified-chunk-store.js": "7bbfd455f717f541c5ea1f63b16b526518c4eb9b",
     "persistent-verified-chunk-store.js": "085179b164a2eda1af1cc883549edb6e23d84c74",
-    "content-seeder-discovery.js": "f3857b8903f00bd16f9d29a46a4f1cd6bf969452",
-    "content-peer-pool.js": "920d12e5b8316bc7ec2646386ad722a9e9f52fcf",
-    "content-upload-budget.js": "5f4214fa3ed3c2a42befcfeda28ab121a382bc03",
-    "content-chunk-exchange.js": "9458ea292c541e8da01ec2b5b0f41fc2c80f8df4",
-    "content-swarm-downloader.js": "bad9187fb5d7538f4d527bb9a3a2ac089654add6",
+    "content-transfer.js": "e0078332ac1663b704645a2d30189d2970a5d7c1",
+    "game-files.js": "90b46645492ac8d75d90b7633fa1cc329b39c795",
   };
   for (const [file, blob] of Object.entries(pinned)) {
     const source = await readFile(new URL(`../web/vendor/multiplayer-setup-service/${file}`, import.meta.url), "utf8");
