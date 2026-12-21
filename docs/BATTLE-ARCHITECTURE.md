@@ -160,7 +160,7 @@ Terrain picking intersects each rendered cell volume directly, including visible
 
 Deployment legality is also core-owned. `medieval-core` deterministically defines the attacker and defender back-third deployment zones and `TacticalBattle::deploy` rejects initial units outside their side's zone; the [deployment phase](#deployment-phase) then holds whole formation footprints to those zones. Renderers consume those exact zones and may visualize their inner boundaries, but they do not decide legal setup positions. Arbitrary `TacticalBattle::new` construction remains available for deterministic mid-battle fixtures and replay/state reconstruction where deployment-phase validation is not applicable.
 
-Forest cover is the first tactical terrain modifier. `ForestMovementV2` owns six deterministic forest cells. A unit that starts a simulation tick in a forest cell receives half of its normal movement budget for that tick, rounded up; the same rule is applied to normal, pursuit, and routed movement. `TacticalBattle` serializes the terrain profile so replay semantics stay explicit, while legacy battle documents that predate the field default to `HeightFoundationV1`, which remains height-only. The renderer consumes the exact forest cells and draws primitive tree proxies, but those proxies do not own collision or movement rules. Forests currently do not modify combat, morale, line-of-sight, or deployment legality, and elevation itself remains gameplay-neutral.
+Forest cover is the first tactical terrain modifier. `ForestMovementV2` owns six deterministic forest cells. A unit that starts a simulation tick in a forest cell receives half of its normal movement budget for that tick, rounded up; the same rule is applied to normal, pursuit, and routed movement. `TacticalBattle` serializes the terrain profile so replay semantics stay explicit, while legacy battle documents that predate the field default to `HeightFoundationV1`, which remains height-only. The renderer consumes the exact forest cells and draws culled, level-of-detail tree clusters (see Vegetation), but those trees do not own collision or movement rules. Forests currently do not modify combat, morale, line-of-sight, or deployment legality, and elevation itself remains gameplay-neutral.
 
 ## Next vertical slices
 
@@ -718,6 +718,40 @@ vertex counts, bytes, and mean preparation time across 1,000 preparations per
 location. `npm run test:e2e:controls` includes screenshots, the geometry budget,
 and physical picking/order checks for all three locations alongside tactical
 control acceptance.
+
+### Vegetation
+
+`VegetationLayer` projects each core forest cell into one cluster of 16
+jittered conifers. Placement, size and tint come from a fixed hash of the cell
+and slot, so the same terrain, battlefield and forest cells always produce the
+same forest. Trees stay inside their cell, carry no collision, and are never
+read back: cover, movement and ranged modifiers keep coming from
+`TacticalTerrain`. The GPU renderer rebuilds the layer only when those inputs
+change.
+
+Each upload frustum-culls whole clusters against the camera (using the last
+rendered viewport aspect) and picks one level of detail per cluster from its
+distance to the eye: under 60 m full trees (trunk and three crown tiers), under
+150 m trunk and one crown, beyond that one widened crown for every fourth tree.
+`GpuBattleRenderer::vegetation_stats` reports the last selection.
+
+Run `cargo run --locked -p medieval-renderer --example vegetation_lod_matrix --release`
+for culling, LOD and instance counts plus mean selection time across close,
+medium, fit and zoomed-out views. Representative output on a 100 × 80 m field:
+
+| Scenario | View | Culled clusters | Drawn trees | Instances (unculled) | Select µs |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Forest Clearing | close | 3 / 6 | 48 / 96 | 192 (384) | 0.8 |
+| Forest Clearing | fit | 0 / 6 | 60 / 96 | 108 (384) | 0.5 |
+| Forest Clearing | zoomed out | 0 / 6 | 24 / 96 | 24 (384) | 0.3 |
+| River Ford (mixed) | close | 4 / 6 | 32 / 96 | 128 (384) | 0.5 |
+| River Ford (mixed) | fit | 0 / 6 | 60 / 96 | 108 (384) | 0.5 |
+| All 64 cells forested | close | 51 / 64 | 208 / 1,024 | 832 (4,096) | 3.2 |
+| All 64 cells forested | medium | 0 / 64 | 1,024 / 1,024 | 2,336 (4,096) | 18.3 |
+| All 64 cells forested | fit | 0 / 64 | 592 / 1,024 | 1,040 (4,096) | 4.3 |
+
+The all-forest row is a stress case beyond any shipped location. Timing is
+advisory; instance counts are the budget evidence.
 
 ### Group movement and queued attack-move
 

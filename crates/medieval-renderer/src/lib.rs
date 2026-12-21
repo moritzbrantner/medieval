@@ -17,3 +17,6 @@ pub use scene::{
 
 mod terrain_mesh;
 pub use terrain_mesh::{TerrainMesh, TerrainVertex};
+
+mod vegetation;
+pub use vegetation::{VegetationLayer, VegetationLod, VegetationStats};

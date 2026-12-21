@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 use bytemuck::{Pod, Zeroable};
 use medieval_core::{
@@ -9,7 +9,8 @@ use wgpu::util::DeviceExt;
 
 use crate::{
     BattleRenderSnapshot, Camera3d, RenderSiegeArea, RenderSiegeCapture, RenderSiegeEngine,
-    RenderSiegeTower, RenderUnitInstance, TerrainMesh, TerrainVertex,
+    RenderSiegeTower, RenderUnitInstance, TerrainMesh, TerrainVertex, VegetationLayer,
+    VegetationStats,
     character_assets::{CavalryPackage, CharacterAssetPack, CharacterMeshAsset, CharacterVertex},
     heraldry::{HeraldryPackage, side_index},
     soldier_motion::{
@@ -20,6 +21,7 @@ use crate::{
     terrain::{
         TERRAIN_GRID_SIZE, terrain_cell_bounds_mm, terrain_cell_height_mm, terrain_height_mm,
     },
+    vegetation::DEFAULT_VIEWPORT_ASPECT,
 };
 
 const SOLDIER_CENTER_Y_MM: f32 = 900.0;
@@ -27,8 +29,6 @@ const SOLDIER_CENTER_Y_MM: f32 = 900.0;
 const CAVALRY_ARCHETYPE: usize = 2;
 const DEPLOYMENT_BOUNDARY_HALF_WIDTH_MM: f32 = 180.0;
 const DEPLOYMENT_BOUNDARY_HEIGHT_MM: f32 = 40.0;
-const FOREST_TREES_PER_CELL: u32 = 4;
-const FOREST_PARTS_PER_TREE: usize = 4;
 const RIVER_SURFACE_HEIGHT_MM: f32 = 30.0;
 const CROSSING_SURFACE_HEIGHT_MM: f32 = 90.0;
 const SIEGE_WALL_HEIGHT_MM: f32 = 3_600.0;
@@ -67,10 +67,10 @@ const CHARACTER_INSTANCE_ATTRIBUTES: [wgpu::VertexAttribute; 5] = wgpu::vertex_a
 
 #[repr(C)]
 #[derive(Copy, Clone, Debug, PartialEq, Pod, Zeroable)]
-struct GpuWorldInstance {
-    center_material: [f32; 4],
-    half_extent_routed: [f32; 4],
-    visual: [f32; 4],
+pub(crate) struct GpuWorldInstance {
+    pub(crate) center_material: [f32; 4],
+    pub(crate) half_extent_routed: [f32; 4],
+    pub(crate) visual: [f32; 4],
 }
 
 impl GpuWorldInstance {
@@ -110,66 +110,6 @@ impl GpuWorldInstance {
             ],
             visual: [0.0; 4],
         })
-    }
-
-    fn forest_tree(
-        terrain: TacticalTerrain,
-        cell: TacticalTerrainCell,
-        battlefield: FlatBattlefield,
-        tree_index: u32,
-    ) -> Option<[Self; FOREST_PARTS_PER_TREE]> {
-        if tree_index >= FOREST_TREES_PER_CELL {
-            return None;
-        }
-        let (x0, x1, z0, z1) = terrain_cell_bounds_mm(battlefield, cell.cell_x, cell.cell_z)?;
-        if x1 <= x0 || z1 <= z0 {
-            return None;
-        }
-        let slot_x = tree_index % 2;
-        let slot_z = tree_index / 2;
-        let tree_x = x0
-            + u32::try_from(u64::from(x1 - x0) * u64::from(slot_x * 2 + 1) / 4)
-                .expect("forest tree X offset fits in u32");
-        let tree_z = z0
-            + u32::try_from(u64::from(z1 - z0) * u64::from(slot_z * 2 + 1) / 4)
-                .expect("forest tree Z offset fits in u32");
-        let terrain_y =
-            terrain_height_mm(terrain, battlefield, BattlePoint::new(tree_x, tree_z)) as f32;
-        let minimum_span = (x1 - x0).min(z1 - z0) as f32;
-        let variation = 0.82 + ((cell.cell_x * 3 + cell.cell_z * 5 + tree_index) % 5) as f32 * 0.09;
-        let crown_width = (minimum_span * 0.14).clamp(350.0, 1_500.0) * variation;
-        let height = (crown_width * 3.4).clamp(1_900.0, 5_500.0);
-        let tint = tree_index as f32 / FOREST_TREES_PER_CELL as f32;
-        let foliage = |level: f32, width: f32, half_height: f32| Self {
-            center_material: [
-                tree_x as f32,
-                terrain_y + height * level,
-                tree_z as f32,
-                5.0,
-            ],
-            half_extent_routed: [
-                crown_width * width,
-                height * half_height,
-                crown_width * width,
-                0.0,
-            ],
-            visual: [0.0, 0.0, tint, 0.0],
-        };
-        Some([
-            Self {
-                center_material: [
-                    tree_x as f32,
-                    terrain_y + height * 0.39,
-                    tree_z as f32,
-                    17.0,
-                ],
-                half_extent_routed: [crown_width * 0.12, height * 0.39, crown_width * 0.12, 0.0],
-                visual: [0.0; 4],
-            },
-            foliage(0.57, 1.0, 0.29),
-            foliage(0.78, 0.77, 0.25),
-            foliage(0.96, 0.51, 0.21),
-        ])
     }
 
     /// A shallow decorative continuation behind the bounded logical terrain,
@@ -688,6 +628,11 @@ pub struct GpuBattleRenderer {
     battlefield: FlatBattlefield,
     terrain: TacticalTerrain,
     depth_target: RefCell<Option<DepthTarget>>,
+    vegetation: VegetationLayer,
+    vegetation_stats: VegetationStats,
+    /// Width over height of the last rendered target; frustum culling of
+    /// vegetation uses it on the next upload.
+    viewport_aspect: Cell<f32>,
 }
 
 impl GpuBattleRenderer {
@@ -823,6 +768,9 @@ impl GpuBattleRenderer {
             battlefield,
             terrain,
             depth_target: RefCell::new(None),
+            vegetation: VegetationLayer::project(terrain, battlefield, &[]),
+            vegetation_stats: VegetationStats::default(),
+            viewport_aspect: Cell::new(DEFAULT_VIEWPORT_ASPECT),
         }
     }
 
@@ -834,7 +782,25 @@ impl GpuBattleRenderer {
     ) {
         self.terrain_batch
             .upload(device, queue, snapshot.terrain, snapshot.battlefield);
-        let instances = gpu_instances(snapshot, &self.rigs, &self.heraldry);
+        if !self.vegetation.matches(
+            snapshot.terrain,
+            snapshot.battlefield,
+            &snapshot.forest_cells,
+        ) {
+            self.vegetation = VegetationLayer::project(
+                snapshot.terrain,
+                snapshot.battlefield,
+                &snapshot.forest_cells,
+            );
+        }
+        let instances = gpu_instances(
+            snapshot,
+            &self.rigs,
+            &self.heraldry,
+            &self.vegetation,
+            self.viewport_aspect.get(),
+        );
+        self.vegetation_stats = instances.vegetation;
         if instances.world.len() > self.instance_capacity {
             self.instance_capacity = instances.world.len().next_power_of_two();
             self.instance_buffer = create_world_instance_buffer(device, self.instance_capacity);
@@ -877,6 +843,7 @@ impl GpuBattleRenderer {
         let texture = target.texture();
         let width = texture.width().max(1);
         let height = texture.height().max(1);
+        self.viewport_aspect.set(width as f32 / height as f32);
         self.queue
             .as_ref()
             .expect("a tactical snapshot is uploaded before rendering")
@@ -969,6 +936,12 @@ impl GpuBattleRenderer {
         self.character_batches[CAVALRY_ARCHETYPE].instance_count
     }
 
+    /// Vegetation culling and level-of-detail work of the last upload.
+    #[must_use]
+    pub const fn vegetation_stats(&self) -> VegetationStats {
+        self.vegetation_stats
+    }
+
     #[must_use]
     pub const fn instance_count(&self) -> u32 {
         self.instance_count
@@ -978,6 +951,7 @@ impl GpuBattleRenderer {
 struct GpuSceneInstances {
     world: Vec<GpuWorldInstance>,
     characters: [Vec<GpuCharacterInstance>; 3],
+    vegetation: VegetationStats,
 }
 
 fn create_sky_pipeline(
@@ -1025,11 +999,12 @@ fn gpu_instances(
     snapshot: &BattleRenderSnapshot,
     rigs: &[SoldierRig; 3],
     heraldry: &HeraldryPackage,
+    vegetation: &VegetationLayer,
+    viewport_aspect: f32,
 ) -> GpuSceneInstances {
     let heraldry_codes = heraldry.side_codes(&snapshot.side_presentation);
     let deployment_capacity = (2 * TERRAIN_GRID_SIZE) as usize;
-    let forest_capacity =
-        snapshot.forest_cells.len() * FOREST_TREES_PER_CELL as usize * FOREST_PARTS_PER_TREE;
+    let forest_capacity = vegetation.max_instances();
     let river_capacity = snapshot.river_cells.len();
     let soldier_capacity = snapshot
         .units
@@ -1058,18 +1033,8 @@ fn gpu_instances(
             world.push(river);
         }
     }
-    for cell in &snapshot.forest_cells {
-        for tree_index in 0..FOREST_TREES_PER_CELL {
-            if let Some(tree) = GpuWorldInstance::forest_tree(
-                snapshot.terrain,
-                *cell,
-                snapshot.battlefield,
-                tree_index,
-            ) {
-                world.extend(tree);
-            }
-        }
-    }
+    // Trees decorate core forest cells; cover and movement stay core rules.
+    let vegetation_stats = vegetation.select_into(snapshot.camera, viewport_aspect, &mut world);
     for zone in snapshot.deployment_zones {
         for cell_z in 0..TERRAIN_GRID_SIZE {
             if let Some(marker) = GpuWorldInstance::deployment_boundary_segment(
@@ -1222,7 +1187,11 @@ fn gpu_instances(
         ));
     }
 
-    GpuSceneInstances { world, characters }
+    GpuSceneInstances {
+        world,
+        characters,
+        vegetation: vegetation_stats,
+    }
 }
 
 fn create_world_pipeline(
@@ -1418,6 +1387,33 @@ mod tests {
         HeraldryPackage::packaged().unwrap()
     }
 
+    fn test_vegetation(snapshot: &BattleRenderSnapshot) -> VegetationLayer {
+        VegetationLayer::project(
+            snapshot.terrain,
+            snapshot.battlefield,
+            &snapshot.forest_cells,
+        )
+    }
+
+    fn test_instances(
+        snapshot: &BattleRenderSnapshot,
+        heraldry: &HeraldryPackage,
+    ) -> GpuSceneInstances {
+        gpu_instances(
+            snapshot,
+            &test_rigs(),
+            heraldry,
+            &test_vegetation(snapshot),
+            DEFAULT_VIEWPORT_ASPECT,
+        )
+    }
+
+    fn vegetation_instance_count(snapshot: &BattleRenderSnapshot) -> usize {
+        test_vegetation(snapshot)
+            .stats(snapshot.camera, DEFAULT_VIEWPORT_ASPECT)
+            .instances as usize
+    }
+
     #[test]
     fn battlefield_shader_validates_with_the_pose_palette_contract() {
         let module = wgpu::naga::front::wgsl::parse_str(SHADER_SOURCE).unwrap();
@@ -1495,7 +1491,7 @@ mod tests {
 
         // In contact: the frontage fights, the rank behind waits ready.
         let snapshot = engaged(51_000);
-        let instances = gpu_instances(&snapshot, &test_rigs(), &test_heraldry());
+        let instances = test_instances(&snapshot, &test_heraldry());
         let expected = |front| {
             let mut states = vec![front; 6];
             states.extend([AnimationState::Ready; 6]);
@@ -1512,7 +1508,7 @@ mod tests {
 
         // Still closing: the attacker marches and the defender is not yet engaged.
         let snapshot = engaged(80_000);
-        let instances = gpu_instances(&snapshot, &test_rigs(), &test_heraldry());
+        let instances = test_instances(&snapshot, &test_heraldry());
         assert!(
             character_states(&instances, 0.0)
                 .iter()
@@ -1530,10 +1526,7 @@ mod tests {
             tick: snapshot.tick,
             center_mm: [52_000.0, 900.0, 50_000.0],
         }];
-        let defenders = character_states(
-            &gpu_instances(&snapshot, &test_rigs(), &test_heraldry()),
-            1.0,
-        );
+        let defenders = character_states(&test_instances(&snapshot, &test_heraldry()), 1.0);
         assert_eq!(defenders.len(), 13);
         assert_eq!(defenders[12], AnimationState::Death);
     }
@@ -1572,8 +1565,7 @@ mod tests {
             .unwrap();
         let snapshot =
             BattleRenderSnapshot::capture(&battle, &RenderViewState::fit(battle.battlefield()));
-        let characters: Vec<_> = gpu_instances(&snapshot, &test_rigs(), &test_heraldry())
-            .characters[0]
+        let characters: Vec<_> = test_instances(&snapshot, &test_heraldry()).characters[0]
             .iter()
             .copied()
             .filter(|instance| instance.origin_side[3] == 0.0)
@@ -1612,7 +1604,7 @@ mod tests {
             let snapshot =
                 BattleRenderSnapshot::capture(&battle, &RenderViewState::fit(battle.battlefield()));
             let anchor = snapshot.units[0].interaction_anchor_mm();
-            let batch = gpu_instances(&snapshot, &test_rigs(), &test_heraldry());
+            let batch = test_instances(&snapshot, &test_heraldry());
             let markers: Vec<_> = batch
                 .world
                 .iter()
@@ -1661,7 +1653,7 @@ mod tests {
             .code("england-gules-or", "england-three-bars")
             .unwrap() as f32;
         let france = heraldry.code("france-azure-or", "france-seme").unwrap() as f32;
-        let instances = gpu_instances(&snapshot, &test_rigs(), &heraldry);
+        let instances = test_instances(&snapshot, &heraldry);
         for character in &instances.characters[0] {
             let expected = if character.origin_side[3] == 0.0 {
                 england
@@ -1687,7 +1679,7 @@ mod tests {
         };
         let codes = heraldry.side_codes(&sandbox.side_presentation);
         assert!(
-            gpu_instances(&sandbox, &test_rigs(), &heraldry).characters[0]
+            test_instances(&sandbox, &heraldry).characters[0]
                 .iter()
                 .all(|character| codes.contains(&(character.visual[3] as u32)))
         );
@@ -1711,7 +1703,7 @@ mod tests {
             let mut snapshot =
                 BattleRenderSnapshot::capture(&battle, &RenderViewState::fit(battle.battlefield()));
             snapshot.units[0].routed = routed;
-            gpu_instances(&snapshot, &test_rigs(), &test_heraldry())
+            test_instances(&snapshot, &test_heraldry())
                 .world
                 .iter()
                 .filter(|instance| instance.center_material[3] >= BANNER_MATERIAL_BASE)
@@ -1755,7 +1747,7 @@ mod tests {
         for (unit, kind) in snapshot.units.iter().zip(kinds) {
             assert_eq!(unit.unit_kind, kind);
         }
-        let batch = gpu_instances(&snapshot, &test_rigs(), &test_heraldry());
+        let batch = test_instances(&snapshot, &test_heraldry());
         assert_eq!(batch.characters.map(|instances| instances.len()), [6, 2, 2]);
     }
 
@@ -1776,24 +1768,20 @@ mod tests {
         let snapshot =
             BattleRenderSnapshot::capture(&battle, &RenderViewState::fit(battle.battlefield()));
         assert_eq!(
-            gpu_instances(&snapshot, &test_rigs(), &test_heraldry())
-                .world
-                .len(),
+            test_instances(&snapshot, &test_heraldry()).world.len(),
             1 + (2 * TERRAIN_GRID_SIZE) as usize
-                + snapshot.forest_cells.len()
-                    * FOREST_TREES_PER_CELL as usize
-                    * FOREST_PARTS_PER_TREE
+                + vegetation_instance_count(&snapshot)
                 + snapshot.river_cells.len()
                 + 80
                 // The unit standard: pole and flag.
                 + 2
         );
         assert_eq!(
-            gpu_instances(&snapshot, &test_rigs(), &test_heraldry()).characters[0].len(),
+            test_instances(&snapshot, &test_heraldry()).characters[0].len(),
             80
         );
         assert_eq!(
-            gpu_instances(&snapshot, &test_rigs(), &test_heraldry())
+            test_instances(&snapshot, &test_heraldry())
                 .world
                 .iter()
                 .filter(|instance| instance.center_material[3] == 18.0)
@@ -1831,7 +1819,7 @@ mod tests {
         let snapshot = BattleRenderSnapshot::capture(&battle, &view);
         let base_world_count = 1
             + (2 * TERRAIN_GRID_SIZE) as usize
-            + snapshot.forest_cells.len() * FOREST_TREES_PER_CELL as usize * FOREST_PARTS_PER_TREE
+            + vegetation_instance_count(&snapshot)
             + snapshot.river_cells.len()
             + 2
             // One standard (pole and flag) per unit.
@@ -1859,7 +1847,7 @@ mod tests {
             9.0,
         )
         .len();
-        let instances = gpu_instances(&snapshot, &test_rigs(), &test_heraldry());
+        let instances = test_instances(&snapshot, &test_heraldry());
         assert!(expected_wall_count > siege.wall_segments.len());
         assert!(expected_gate_count > 1);
         assert_eq!(
@@ -1916,7 +1904,7 @@ mod tests {
         battle.open_siege_gate().unwrap();
         let open = BattleRenderSnapshot::capture(&battle, &view);
         assert_eq!(
-            gpu_instances(&open, &test_rigs(), &test_heraldry())
+            test_instances(&open, &test_heraldry())
                 .world
                 .iter()
                 .filter(|instance| instance.center_material[3] == 10.0)
@@ -1958,20 +1946,34 @@ mod tests {
         )
         .unwrap();
         let snapshot = BattleRenderSnapshot::capture(&battle, &RenderViewState::fit(battlefield));
-        let cell = snapshot.forest_cells[0];
-        let tree = GpuWorldInstance::forest_tree(snapshot.terrain, cell, battlefield, 0).unwrap();
-        let (x0, x1, z0, z1) =
-            terrain_cell_bounds_mm(battlefield, cell.cell_x, cell.cell_z).unwrap();
-        assert_eq!(tree[0].center_material[3], 17.0);
-        for layer in &tree[1..] {
-            assert_eq!(layer.center_material[3], 5.0);
-            assert!(layer.center_material[0] > x0 as f32 && layer.center_material[0] < x1 as f32);
-            assert!(layer.center_material[2] > z0 as f32 && layer.center_material[2] < z1 as f32);
-            assert!(layer.half_extent_routed[1] > 0.0);
+        assert!(!snapshot.forest_cells.is_empty());
+        let instances = test_instances(&snapshot, &test_heraldry());
+        // Vegetation follows the landscape apron and river cells.
+        let start = 1 + snapshot.river_cells.len();
+        let trees = &instances.world[start..start + instances.vegetation.instances as usize];
+        assert!(instances.vegetation.drawn_trees > 0);
+        assert_eq!(
+            instances
+                .world
+                .iter()
+                .filter(|instance| instance.center_material[3] == 5.0)
+                .count(),
+            trees
+                .iter()
+                .filter(|part| part.center_material[3] == 5.0)
+                .count()
+        );
+        for part in trees {
+            assert!(matches!(part.center_material[3], 5.0 | 17.0));
+            let in_forest = snapshot.forest_cells.iter().any(|cell| {
+                let (x0, x1, z0, z1) =
+                    terrain_cell_bounds_mm(battlefield, cell.cell_x, cell.cell_z).unwrap();
+                (x0 as f32..=x1 as f32).contains(&part.center_material[0])
+                    && (z0 as f32..=z1 as f32).contains(&part.center_material[2])
+            });
+            assert!(in_forest, "vegetation only decorates core forest cells");
+            assert!(part.half_extent_routed[1] > 0.0);
         }
-        assert!(tree[1].half_extent_routed[0] > tree[2].half_extent_routed[0]);
-        assert!(tree[2].half_extent_routed[0] > tree[3].half_extent_routed[0]);
-        assert!(tree[1].center_material[1] < tree[2].center_material[1]);
     }
 
     #[test]
