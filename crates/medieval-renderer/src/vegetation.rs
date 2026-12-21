@@ -304,7 +304,8 @@ fn unit_hash(cell: TacticalTerrainCell, slot: u32, salt: u32) -> f32 {
     (value >> 40) as f32 / (1u64 << 24) as f32
 }
 
-struct Frustum {
+/// Camera view volume for sphere culling; shared with battle VFX.
+pub(crate) struct Frustum {
     projection: CameraProjection,
     tan_half_x: f32,
     sec_half_x: f32,
@@ -312,7 +313,7 @@ struct Frustum {
 }
 
 impl Frustum {
-    fn new(projection: CameraProjection, viewport_aspect: f32) -> Self {
+    pub(crate) fn new(projection: CameraProjection, viewport_aspect: f32) -> Self {
         let tan_half_y = projection.tan_half_fov_y;
         let tan_half_x = tan_half_y * viewport_aspect.max(0.1);
         Self {
@@ -323,8 +324,9 @@ impl Frustum {
         }
     }
 
-    /// `None` when the sphere is outside the view volume.
-    fn lod(&self, center: [f32; 3], radius: f32) -> Option<VegetationLod> {
+    /// Distance from the eye to the sphere's surface, or `None` when the
+    /// sphere is outside the view volume.
+    pub(crate) fn visible_distance(&self, center: [f32; 3], radius: f32) -> Option<f32> {
         let p = &self.projection;
         let offset = [0, 1, 2].map(|axis| center[axis] - p.eye_mm[axis]);
         let dot = |axis: [f32; 3]| (0..3).map(|i| offset[i] * axis[i]).sum::<f32>();
@@ -337,7 +339,12 @@ impl Frustum {
         {
             return None;
         }
-        let distance = (dot(offset).sqrt() - radius).max(0.0);
+        Some((dot(offset).sqrt() - radius).max(0.0))
+    }
+
+    /// `None` when the sphere is outside the view volume.
+    fn lod(&self, center: [f32; 3], radius: f32) -> Option<VegetationLod> {
+        let distance = self.visible_distance(center, radius)?;
         Some(if distance < NEAR_LOD_MAX_DISTANCE_MM {
             VegetationLod::Near
         } else if distance < MID_LOD_MAX_DISTANCE_MM {

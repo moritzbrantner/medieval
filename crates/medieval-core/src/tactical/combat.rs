@@ -6,9 +6,9 @@ use super::damage::{
 };
 use super::geometry::measured_points_within_distance;
 use super::{
-    COMBAT_CONTACT_DISTANCE_MM, COMBAT_FATIGUE_PER_PULSE, MAX_TACTICAL_FATIGUE,
-    PURSUIT_DISTANCE_MM, ROUT_MORALE_THRESHOLD, TacticalBattle, TacticalUnitState,
-    find_work_target,
+    BattleSide, COMBAT_CONTACT_DISTANCE_MM, COMBAT_FATIGUE_PER_PULSE, MAX_TACTICAL_FATIGUE,
+    PURSUIT_DISTANCE_MM, ROUT_MORALE_THRESHOLD, RangedShot, RangedShotKind, TacticalBattle,
+    TacticalUnitState, find_work_target,
 };
 use crate::TacticalWorkCounters;
 use std::collections::{BTreeMap, BTreeSet};
@@ -75,6 +75,7 @@ impl TacticalBattle {
         let mut consumed_charges = BTreeSet::new();
 
         let mut spent_ammunition = Vec::new();
+        let mut shots = Vec::new();
         for attacker in snapshot {
             if attacker.state != TacticalUnitState::Formed
                 || attacker.attack_range_mm() <= COMBAT_CONTACT_DISTANCE_MM
@@ -110,6 +111,14 @@ impl TacticalBattle {
                 spent_ammunition.push(attacker.id.clone());
             }
             counters.ranged_volleys += 1;
+            shots.push(RangedShot {
+                tick: self.tick,
+                kind: RangedShotKind::Volley,
+                side: attacker.side,
+                from: attacker.position,
+                to: target.position,
+                at_gate: false,
+            });
             let losses = if attacker.stats().is_some() || target.stats().is_some() {
                 let damage = ranged_damage_milli(attacker, target, self.terrain, self.battlefield);
                 let credit = self
@@ -145,6 +154,14 @@ impl TacticalBattle {
                 };
                 let tower = siege.layout.towers[tower_index];
                 counters.ranged_volleys += 1;
+                shots.push(RangedShot {
+                    tick: self.tick,
+                    kind: RangedShotKind::TowerVolley,
+                    side: BattleSide::Defender,
+                    from: tower.center,
+                    to: target.position,
+                    at_gate: false,
+                });
                 let damage = tower_volley_damage_milli(
                     siege.profile,
                     tower.center,
@@ -169,7 +186,8 @@ impl TacticalBattle {
             }
         }
 
-        let engine_pulse = self.resolve_siege_engine_shots(counters, &mut casualties);
+        let mut engine_pulse = self.resolve_siege_engine_shots(counters, &mut casualties);
+        shots.append(&mut engine_pulse.shots);
 
         let mut contacts_assigned = BTreeMap::<String, u16>::new();
         for (left_id, right_id) in pairs {
@@ -267,6 +285,7 @@ impl TacticalBattle {
         }
 
         self.apply_siege_engine_pulse(engine_pulse);
+        self.ranged_shots = shots;
 
         for attacker_id in spent_ammunition {
             if let Some(index) = self.unit_index(&attacker_id)

@@ -2,7 +2,9 @@
 
 use super::damage::catapult_shot_damage_milli;
 use super::geometry::{point_distance_squared, square_u32};
-use super::{BattlePoint, TacticalBattle, TacticalUnitState, find_work_target};
+use super::{
+    BattlePoint, RangedShot, RangedShotKind, TacticalBattle, TacticalUnitState, find_work_target,
+};
 use crate::TacticalWorkCounters;
 use crate::deployment::siege::SiegeGateState;
 use crate::siege_engine::{
@@ -49,6 +51,14 @@ impl TacticalBattle {
                             pulse.gate_damage = pulse
                                 .gate_damage
                                 .saturating_add(siege.profile.catapult_gate_damage_per_shot());
+                            pulse.shots.push(RangedShot {
+                                tick: self.tick,
+                                kind: RangedShotKind::CatapultStone,
+                                side: crew.side,
+                                from: crew.position,
+                                to: siege.layout.gate.center(),
+                                at_gate: true,
+                            });
                         }
                         hit
                     }
@@ -68,6 +78,14 @@ impl TacticalBattle {
                             );
                             let losses = (damage / 1_000).max(1).min(u32::from(target.soldiers));
                             *casualties.entry(target.id.clone()).or_default() += losses;
+                            pulse.shots.push(RangedShot {
+                                tick: self.tick,
+                                kind: RangedShotKind::CatapultStone,
+                                side: crew.side,
+                                from: crew.position,
+                                to: target.position,
+                                at_gate: false,
+                            });
                         }
                         target.is_some()
                     }
@@ -104,11 +122,12 @@ impl TacticalBattle {
 }
 
 /// Engine effects of one combat pulse: per catapult (setup index, new reload
-/// count, whether it fired) and the summed gate damage.
+/// count, whether it fired), the summed gate damage and the stones fired.
 #[derive(Default)]
 pub(super) struct SiegeEnginePulse {
     engines: Vec<(usize, u16, bool)>,
     gate_damage: u16,
+    pub(super) shots: Vec<RangedShot>,
 }
 
 /// Whether `target` lies within the catapult's inclusive Euclidean range of

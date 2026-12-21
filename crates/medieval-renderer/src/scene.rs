@@ -2,8 +2,8 @@ use std::collections::BTreeSet;
 
 use medieval_core::{
     BattlePoint, BattleSide, DeploymentZone, FactionPresentation, FlatBattlefield, Formation,
-    SiegeEngineKind, SiegeObjectiveStatus, TacticalBattle, TacticalBattleState, TacticalTerrain,
-    TacticalTerrainCell, UnitKind,
+    RangedShot, SiegeEngineKind, SiegeObjectiveStatus, TacticalBattle, TacticalBattleState,
+    TacticalTerrain, TacticalTerrainCell, UnitKind,
 };
 
 use crate::{AtmospherePackage, AtmosphereProfile, Camera3d, terrain::terrain_height_mm};
@@ -118,6 +118,10 @@ pub struct RenderSiegeSnapshot {
     pub wall_segments: [RenderSiegeArea; 2],
     pub gate: RenderSiegeArea,
     pub gate_traversable: bool,
+    /// Core gate integrity out of [`medieval_core::SIEGE_GATE_MAX_INTEGRITY`]
+    /// and whether the gate is destroyed; siege VFX only project them.
+    pub gate_integrity: u16,
+    pub gate_destroyed: bool,
     pub towers: [RenderSiegeTower; 4],
     /// The active objective (core `SiegeBattleState::active_objective`):
     /// the single capture point of a one-objective profile.
@@ -258,6 +262,9 @@ pub struct BattleRenderSnapshot {
     pub siege: Option<RenderSiegeSnapshot>,
     /// Siege engines in core order; empty outside a siege or without engines.
     pub siege_engines: Vec<RenderSiegeEngine>,
+    /// Volleys and catapult stones of the latest core combat pulse. Battle
+    /// VFX animate them; they never decide hits, casualties or damage.
+    pub ranged_shots: Vec<RangedShot>,
     /// Attacker then defender faction presentation IDs from the core faction
     /// definitions; `None` outside a campaign battle or for a faction without
     /// presentation. Display only: the renderer never infers allegiance from it.
@@ -330,6 +337,8 @@ impl BattleRenderSnapshot {
                 max_y_mm: siege.layout.gate.max_y_mm,
             },
             gate_traversable: siege.gate_state.is_traversable(),
+            gate_integrity: siege.gate_integrity,
+            gate_destroyed: siege.gate_integrity == 0,
             towers: {
                 let activity = battle.siege_tower_activity().unwrap_or_default();
                 std::array::from_fn(|index| {
@@ -372,6 +381,7 @@ impl BattleRenderSnapshot {
             road_cells: battle.terrain().road_cells().to_vec(),
             siege,
             siege_engines,
+            ranged_shots: battle.ranged_shots().to_vec(),
             side_presentation: [BattleSide::Attacker, BattleSide::Defender].map(|side| {
                 battle
                     .side_faction_id(side)

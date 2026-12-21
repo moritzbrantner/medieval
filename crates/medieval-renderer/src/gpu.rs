@@ -22,6 +22,7 @@ use crate::{
         TERRAIN_GRID_SIZE, terrain_cell_bounds_mm, terrain_cell_height_mm, terrain_height_mm,
     },
     vegetation::DEFAULT_VIEWPORT_ASPECT,
+    vfx::{VfxBudget, VfxStats, select_battle_vfx},
 };
 
 const SOLDIER_CENTER_Y_MM: f32 = 900.0;
@@ -45,14 +46,16 @@ const FORD_MATERIAL: f32 = 7.0;
 const WOOD_MATERIAL: f32 = 17.0;
 const ROAD_MATERIAL: f32 = 19.0;
 const RAIN_MATERIAL: f32 = 20.0;
-const SIEGE_WALL_HEIGHT_MM: f32 = 3_600.0;
+pub(crate) const SIEGE_WALL_HEIGHT_MM: f32 = 3_600.0;
 const SIEGE_GATE_OPEN_HEIGHT_MM: f32 = 220.0;
-const SIEGE_TOWER_HEIGHT_MM: f32 = 5_000.0;
+pub(crate) const SIEGE_TOWER_HEIGHT_MM: f32 = 5_000.0;
 const SIEGE_CAPTURE_BASE_HEIGHT_MM: f32 = 180.0;
 const SIEGE_CAPTURE_PROGRESS_HEIGHT_SCALE: f32 = 2.0;
 /// Presentation-only siege engine proportions and shot effect duration.
-const SIEGE_ENGINE_BODY_HEIGHT_MM: f32 = 1_400.0;
-const SIEGE_ENGINE_ARM_HEIGHT_MM: f32 = 4_200.0;
+pub(crate) const SIEGE_ENGINE_BODY_HEIGHT_MM: f32 = 1_400.0;
+pub(crate) const SIEGE_ENGINE_ARM_HEIGHT_MM: f32 = 4_200.0;
+/// Engines sit this far behind (west of) their crew's position.
+pub(crate) const SIEGE_ENGINE_CREW_OFFSET_MM: f32 = 2_400.0;
 const SIEGE_ENGINE_SHOT_EFFECT_TICKS: u64 = 10;
 /// Presentation-only unit standard proportions.
 const BANNER_POLE_HEIGHT_MM: f32 = 4_600.0;
@@ -505,7 +508,7 @@ impl GpuWorldInstance {
     ) -> Vec<Self> {
         let terrain_y = terrain_height_mm(terrain, battlefield, engine.position) as f32;
         // Engines sit just behind the crew's soldier centers toward the west.
-        let x = engine.position.x_mm as f32 - 2_400.0;
+        let x = engine.position.x_mm as f32 - SIEGE_ENGINE_CREW_OFFSET_MM;
         let z = engine.position.y_mm as f32;
         let (half_length, half_width) = match engine.kind {
             SiegeEngineKind::BatteringRam => (1_800.0, 700.0),
@@ -794,8 +797,10 @@ pub struct GpuBattleRenderer {
     depth_target: RefCell<Option<DepthTarget>>,
     vegetation: VegetationLayer,
     vegetation_stats: VegetationStats,
+    vfx_budget: VfxBudget,
+    vfx_stats: VfxStats,
     /// Width over height of the last rendered target; frustum culling of
-    /// vegetation uses it on the next upload.
+    /// vegetation and VFX uses it on the next upload.
     viewport_aspect: Cell<f32>,
 }
 
@@ -958,6 +963,8 @@ impl GpuBattleRenderer {
             depth_target: RefCell::new(None),
             vegetation: VegetationLayer::project(terrain, battlefield, &[]),
             vegetation_stats: VegetationStats::default(),
+            vfx_budget: VfxBudget::default(),
+            vfx_stats: VfxStats::default(),
             viewport_aspect: Cell::new(DEFAULT_VIEWPORT_ASPECT),
         }
     }
@@ -987,8 +994,10 @@ impl GpuBattleRenderer {
             &self.heraldry,
             &self.vegetation,
             self.viewport_aspect.get(),
+            self.vfx_budget,
         );
         self.vegetation_stats = instances.vegetation;
+        self.vfx_stats = instances.vfx;
         if instances.world.len() > self.instance_capacity {
             self.instance_capacity = instances.world.len().next_power_of_two();
             self.instance_buffer = create_world_instance_buffer(device, self.instance_capacity);
@@ -1138,6 +1147,18 @@ impl GpuBattleRenderer {
         self.vegetation_stats
     }
 
+    /// Battle VFX selection of the last upload.
+    #[must_use]
+    pub const fn vfx_stats(&self) -> VfxStats {
+        self.vfx_stats
+    }
+
+    /// Caps battle VFX instances from the next upload on; lower it to shed
+    /// effects under performance pressure, `VfxBudget::OFF` to disable them.
+    pub fn set_vfx_budget(&mut self, budget: VfxBudget) {
+        self.vfx_budget = budget;
+    }
+
     /// The atmosphere profile of the last uploaded snapshot.
     #[must_use]
     pub const fn atmosphere(&self) -> &'static AtmosphereProfile {
@@ -1154,6 +1175,7 @@ struct GpuSceneInstances {
     world: Vec<GpuWorldInstance>,
     characters: [Vec<GpuCharacterInstance>; 3],
     vegetation: VegetationStats,
+    vfx: VfxStats,
 }
 
 fn create_sky_pipeline(
@@ -1203,6 +1225,7 @@ fn gpu_instances(
     heraldry: &HeraldryPackage,
     vegetation: &VegetationLayer,
     viewport_aspect: f32,
+    vfx_budget: VfxBudget,
 ) -> GpuSceneInstances {
     let heraldry_codes = heraldry.side_codes(&snapshot.side_presentation);
     let deployment_capacity = (2 * TERRAIN_GRID_SIZE) as usize;
@@ -1227,7 +1250,8 @@ fn gpu_instances(
             + siege_capacity
             + soldier_capacity
             + 2 * snapshot.units.len()
-            + snapshot.atmosphere.precipitation_streaks() as usize,
+            + snapshot.atmosphere.precipitation_streaks() as usize
+            + vfx_budget.max_instances as usize,
     );
     world.push(GpuWorldInstance::landscape_apron(snapshot.battlefield));
     for cell in &snapshot.river_cells {
@@ -1425,10 +1449,15 @@ fn gpu_instances(
             }),
     );
 
+    // Battle VFX only project core-reported shots, contacts, movement and
+    // gate integrity; they never feed back into core rules.
+    let vfx = select_battle_vfx(snapshot, viewport_aspect, vfx_budget, &mut world);
+
     GpuSceneInstances {
         world,
         characters,
         vegetation: vegetation_stats,
+        vfx,
     }
 }
 
@@ -1643,6 +1672,7 @@ mod tests {
             heraldry,
             &test_vegetation(snapshot),
             DEFAULT_VIEWPORT_ASPECT,
+            VfxBudget::FULL,
         )
     }
 

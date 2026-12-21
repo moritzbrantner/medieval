@@ -1,6 +1,6 @@
 use medieval_core::{
-    BattlePoint, BattleSide, FlatBattlefield, Formation, TACTICAL_TICKS_PER_SECOND, TacticalBattle,
-    TacticalUnit,
+    BattlePoint, BattleSide, FlatBattlefield, Formation, RangedShot, RangedShotKind,
+    TACTICAL_TICKS_PER_SECOND, TacticalBattle, TacticalUnit,
 };
 
 fn unit(id: &str, side: BattleSide, position: BattlePoint, formation: Formation) -> TacticalUnit {
@@ -40,6 +40,59 @@ fn deserialization_rejects_attack_ranges_outside_core_bounds() {
         invalid["units"][0]["attackRangeMm"] = serde_json::json!(invalid_range);
         assert!(serde_json::from_value::<TacticalBattle>(invalid).is_err());
     }
+}
+
+#[test]
+fn volleys_are_recorded_per_pulse_without_feeding_back_into_rules() {
+    let mut battle = TacticalBattle::new(
+        FlatBattlefield::new(50_000, 50_000),
+        vec![
+            unit(
+                "archers",
+                BattleSide::Attacker,
+                BattlePoint::new(10_000, 25_000),
+                Formation::Line { files: 24 },
+            )
+            .with_attack_range_mm(20_000),
+            unit(
+                "target",
+                BattleSide::Defender,
+                BattlePoint::new(25_000, 25_000),
+                Formation::Line { files: 20 },
+            ),
+        ],
+    )
+    .unwrap();
+    assert!(battle.ranged_shots().is_empty());
+    battle.issue_engagement_order("archers", "target").unwrap();
+    battle.advance_ticks(TACTICAL_TICKS_PER_SECOND);
+
+    assert_eq!(
+        battle.ranged_shots(),
+        [RangedShot {
+            tick: u64::from(TACTICAL_TICKS_PER_SECOND),
+            kind: RangedShotKind::Volley,
+            side: BattleSide::Attacker,
+            from: BattlePoint::new(10_000, 25_000),
+            to: BattlePoint::new(25_000, 25_000),
+            at_gate: false,
+        }]
+    );
+
+    // The record round-trips, and a battle without it resolves the next
+    // pulse identically apart from the record itself.
+    let encoded = serde_json::to_value(&battle).unwrap();
+    assert_eq!(
+        serde_json::from_value::<TacticalBattle>(encoded.clone()).unwrap(),
+        battle
+    );
+    let mut stripped = encoded;
+    stripped.as_object_mut().unwrap().remove("rangedShots");
+    let mut without_record = serde_json::from_value::<TacticalBattle>(stripped).unwrap();
+    battle.advance_ticks(TACTICAL_TICKS_PER_SECOND);
+    without_record.advance_ticks(TACTICAL_TICKS_PER_SECOND);
+    assert_eq!(without_record, battle);
+    assert_eq!(battle.ranged_shots()[0].tick, battle.tick());
 }
 
 #[test]

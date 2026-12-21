@@ -14,6 +14,7 @@ mod geometry;
 mod movement;
 mod orders;
 mod setup;
+mod shots;
 mod siege_engines;
 mod siege_orders;
 #[cfg(test)]
@@ -22,6 +23,7 @@ mod tick;
 mod unit;
 
 pub use error::TacticalError;
+pub use shots::{RangedShot, RangedShotKind};
 
 #[path = "tactical_deployment.rs"]
 mod deployment_phase;
@@ -320,6 +322,10 @@ pub struct TacticalBattle {
     /// engines keep their exact document shape.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     siege_engines: Vec<SiegeEngineState>,
+    /// Ranged shots of the latest combat pulse, omitted while empty. A
+    /// presentation read model: rules never read it back.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    ranged_shots: Vec<RangedShot>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -372,6 +378,8 @@ struct TacticalBattleWire {
     siege_ladders: Vec<SiegeLadderPlacement>,
     #[serde(default)]
     siege_engines: Vec<SiegeEngineState>,
+    #[serde(default)]
+    ranged_shots: Vec<RangedShot>,
 }
 
 impl From<TacticalBattleWire> for TacticalBattle {
@@ -408,6 +416,7 @@ impl From<TacticalBattleWire> for TacticalBattle {
             } else {
                 Vec::new()
             },
+            ranged_shots: wire.ranged_shots,
             units: if wire.siege.is_some() {
                 wire.units
             } else {
