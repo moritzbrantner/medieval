@@ -185,6 +185,26 @@
               </div>
             </div>
 
+            <div id="battle-content" class="release-summary battle-content" data-state="idle" aria-label="Battle content readiness" aria-live="polite">
+              <div class="release-row">
+                <span>Battle files</span>
+                <strong id="content-local">Checked when a lobby opens</strong>
+              </div>
+              <progress id="content-progress" class="content-progress" max="1" value="0"></progress>
+              <div class="release-row">
+                <span>Friend files</span>
+                <strong id="content-peer">Waiting for friend…</strong>
+              </div>
+              <div class="release-row">
+                <span>Sharing</span>
+                <strong id="content-upload">Off</strong>
+              </div>
+              <label class="content-seed-toggle" for="content-seed">
+                <input id="content-seed" type="checkbox" />
+                <span>Share my verified battle files with my friend</span>
+              </label>
+            </div>
+
             <div class="online-actions battle-actions">
               <button id="start-battle" type="button" disabled>Start battle</button>
               <button id="leave-lobby" type="button" class="secondary" disabled>Leave lobby</button>
