@@ -1,3 +1,18 @@
+import { BATTLE_CONTENT_FINGERPRINT, BATTLE_CONTENT_MANIFEST } from "./battle-content-manifest.mjs";
+import {
+  PEER_SEED_GRACE_MS,
+  SeedGatedStore,
+  createBattleContentStore,
+  formatBytes,
+  originFetcher,
+  syncBattleContent,
+  verifiedPaths,
+} from "./online-battle-content.mjs";
+import { ContentChunkExchange } from "./vendor/multiplayer-setup-service/content-chunk-exchange.js";
+import { ContentPeerPool } from "./vendor/multiplayer-setup-service/content-peer-pool.js";
+import { ContentSeederDiscovery } from "./vendor/multiplayer-setup-service/content-seeder-discovery.js";
+import { ContentSwarmDownloader } from "./vendor/multiplayer-setup-service/content-swarm-downloader.js";
+import { sessionUploadBudget } from "./vendor/multiplayer-setup-service/content-upload-budget.js";
 import { GameCommands } from "./vendor/multiplayer-setup-service/game-commands.js";
 import { LobbySession } from "./vendor/multiplayer-setup-service/lobby-session.js";
 import {
@@ -38,6 +53,12 @@ const localRelease = document.querySelector("#local-release");
 const peerRelease = document.querySelector("#peer-release");
 const battleGateNote = document.querySelector("#battle-gate-note");
 const battleLocationSelect = document.querySelector("#online-battle-location");
+const contentBox = document.querySelector("#battle-content");
+const contentLocal = document.querySelector("#content-local");
+const contentProgressBar = document.querySelector("#content-progress");
+const contentPeer = document.querySelector("#content-peer");
+const contentUpload = document.querySelector("#content-upload");
+const contentSeedToggle = document.querySelector("#content-seed");
 
 const stateCopy = {
   idle: ["Idle", "Host a private battle or join a friend's invite."],
@@ -46,7 +67,7 @@ const stateCopy = {
   connecting: ["Connecting", "Establishing the direct WebRTC peer link."],
   "peer-connected": ["Peer connected", "The reliable direct channel is open."],
   "release-check": ["Release check", "Comparing Medieval release and battle-protocol compatibility."],
-  ready: ["Ready", "Both players report a compatible release and battle protocol."],
+  ready: ["Both ready", "Both players report a compatible release and verified battle content."],
   recovery: ["Recovery", "Reusing the current participant identity while signaling or ICE recovers."],
   failure: ["Failure", "The private battle setup could not continue."],
 };
@@ -59,6 +80,9 @@ let readinessSendPending = false;
 let peerReadiness = null;
 let currentState = "idle";
 let intentionalClose = false;
+let contentStore = null;
+let content = null;
+let localContentReady = false;
 
 function configuredMultiplayer() {
   const configured = window.__MEDIEVAL_MULTIPLAYER__;
@@ -73,6 +97,199 @@ function setupApiBase() {
 function configuredIceServers(name) {
   const value = configuredMultiplayer()[name];
   return Array.isArray(value) ? value : [];
+}
+
+// Operator configuration only: invites, lobby state, and peers never choose the content origin.
+function contentBaseUrl() {
+  const configured = configuredMultiplayer().contentBaseUrl;
+  return typeof configured === "string" && configured
+    ? configured
+    : new URL("battle-content/", window.location.href).href;
+}
+
+function battleContentStore() {
+  contentStore ??= createBattleContentStore();
+  return contentStore;
+}
+
+function renderContentProgress(progress) {
+  contentProgressBar.max = Math.max(progress.totalBytes, 1);
+  contentProgressBar.value = progress.verifiedBytes;
+  const amount = `${formatBytes(progress.verifiedBytes)} / ${formatBytes(progress.totalBytes)} verified`;
+  if (progress.phase === "checking") {
+    contentBox.dataset.state = "checking";
+    contentLocal.textContent = `Checking assets · ${amount}`;
+  } else if (progress.phase === "verified") {
+    contentBox.dataset.state = "verified";
+    contentLocal.textContent = `Local ready · ${BATTLE_CONTENT_MANIFEST.files.length} files verified`;
+  } else {
+    contentBox.dataset.state = "downloading";
+    const source = progress.source === "friend" ? "trying your friend's copy" : "from the Medieval server";
+    contentLocal.textContent = `Downloading verified files ${source} · ${amount}`;
+  }
+}
+
+function renderUpload() {
+  if (!content) {
+    contentUpload.textContent = contentSeedToggle.checked ? "On when a lobby is active" : "Off";
+    return;
+  }
+  if (content.gated.paused) {
+    contentUpload.textContent = `Paused for battle · ${formatBytes(content.gated.uploadedBytes)} shared`;
+    return;
+  }
+  contentUpload.textContent = content.gated.seeding
+    ? `On · ${formatBytes(content.gated.uploadedBytes)} shared with your friend`
+    : "Off";
+}
+
+function renderPeerContent(readiness) {
+  if (!readiness?.recognized || !readiness.compatible) {
+    contentPeer.textContent = "Waiting for friend…";
+    return;
+  }
+  contentPeer.textContent = readiness.contentReady ? "Friend ready · files verified" : "Friend is still verifying files…";
+}
+
+// Seeding is opt-in: only verified files are advertised and served, and only after the toggle.
+function applySeeding() {
+  if (!content) {
+    renderUpload();
+    return;
+  }
+  const paths = contentSeedToggle.checked && !content.gated.paused ? verifiedPaths(battleContentStore()) : [];
+  content.gated.seeding = paths.length > 0;
+  try {
+    if (paths.length > 0) content.discovery?.setSeederEnabled(true, { paths });
+    else content.discovery?.setSeederEnabled(false);
+  } catch {
+    // Advertisement is best-effort; the friend falls back to HTTPS.
+  }
+  renderUpload();
+}
+
+function waitForSeeder(entry, path) {
+  if (entry.discovery.seedersForPath(path).length > 0) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    const finish = (found) => {
+      clearTimeout(timer);
+      entry.discovery.removeEventListener("change", onChange);
+      resolve(found);
+    };
+    const onChange = () => {
+      if (entry.discovery.seedersForPath(path).length > 0) finish(true);
+    };
+    const timer = setTimeout(() => finish(false), PEER_SEED_GRACE_MS);
+    entry.discovery.addEventListener("change", onChange);
+  });
+}
+
+function downloadFromPeers(entry, path) {
+  if (!entry.swarm) return null;
+  return waitForSeeder(entry, path).then((found) => {
+    if (!found || entry.cancelled) throw new Error(`No friend shares ${path}`);
+    return entry.swarm.download(path);
+  });
+}
+
+function startBattleContent(current) {
+  if (content?.session === current) return;
+  stopBattleContent();
+  const store = battleContentStore();
+  const entry = {
+    session: current,
+    gated: new SeedGatedStore(store),
+    cancelled: false,
+    discovery: null,
+    pool: null,
+    exchange: null,
+    swarm: null,
+  };
+  try {
+    entry.discovery = new ContentSeederDiscovery({ session: current, manifest: BATTLE_CONTENT_MANIFEST });
+    // The pool's default relay policy denies bulk content over TURN relays.
+    entry.pool = new ContentPeerPool({ session: current });
+    entry.exchange = new ContentChunkExchange({
+      transport: entry.pool,
+      manifest: BATTLE_CONTENT_MANIFEST,
+      store: entry.gated,
+    });
+    entry.swarm = new ContentSwarmDownloader({
+      manifest: BATTLE_CONTENT_MANIFEST,
+      discovery: entry.discovery,
+      peerPool: entry.pool,
+      exchange: entry.exchange,
+      store,
+    });
+  } catch {
+    // Without a content peer path the HTTPS origin still provides every file.
+    entry.swarm = null;
+  }
+  entry.gated.onUpload = () => {
+    if (content === entry) renderUpload();
+  };
+  content = entry;
+  localContentReady = false;
+  applySeeding();
+
+  syncBattleContent({
+    store,
+    downloadFromPeers: (path) => downloadFromPeers(entry, path),
+    fetchFromOrigin: originFetcher(contentBaseUrl()),
+    onProgress: (progress) => {
+      if (content === entry) renderContentProgress(progress);
+    },
+    isCancelled: () => entry.cancelled,
+  }).then(
+    () => {
+      if (content !== entry) return;
+      localContentReady = true;
+      applySeeding();
+      announceReadiness();
+      updateStartGate();
+    },
+    (error) => {
+      if (content !== entry || entry.cancelled) return;
+      localContentReady = false;
+      contentBox.dataset.state = "failed";
+      contentLocal.textContent = `Battle files could not be verified: ${error instanceof Error ? error.message : String(error)}`;
+      updateStartGate();
+    },
+  );
+}
+
+function pauseBulkContent() {
+  if (!content) return;
+  content.gated.paused = true;
+  content.gated.seeding = false;
+  sessionUploadBudget(content.session).setPaused(true);
+  content.swarm?.close();
+  content.exchange?.close();
+  try {
+    content.discovery?.setSeederEnabled(false);
+  } catch {
+    // The battle is starting; a stale advertisement only leads to rejected requests.
+  }
+  content.pool?.close();
+  renderUpload();
+}
+
+function stopBattleContent() {
+  const entry = content;
+  content = null;
+  localContentReady = false;
+  if (entry) {
+    entry.cancelled = true;
+    entry.swarm?.close();
+    entry.exchange?.close();
+    entry.discovery?.close();
+    entry.pool?.close();
+  }
+  contentBox.dataset.state = "idle";
+  contentLocal.textContent = "Checked when a lobby opens";
+  contentProgressBar.value = 0;
+  contentPeer.textContent = "Waiting for friend…";
+  renderUpload();
 }
 
 function setState(state, detail) {
@@ -99,7 +316,9 @@ function resetReadiness() {
   peerReadiness = null;
   startButton.disabled = true;
   peerRelease.textContent = "Waiting for friend…";
-  battleGateNote.textContent = "This slice stops at compatibility/readiness. No battle simulation traffic is sent.";
+  contentPeer.textContent = "Waiting for friend…";
+  battleGateNote.textContent =
+    "Start battle opens once both players run a compatible release and have verified every required battle file.";
 }
 
 function resetLobbyPresentation() {
@@ -134,15 +353,45 @@ function updateStartGate() {
   const peerConnected = Boolean(
     session && currentPeerId && session.readyPeerIds().includes(currentPeerId),
   );
-  const startable = canStartBattle({ peerConnected, localReady, peerReadiness });
+  const startable = canStartBattle({ peerConnected, localReady, localContentReady, peerReadiness });
   startButton.disabled = !startable;
   if (startable) {
-    setState("ready", "The pre-battle release gate passed on both peers.");
-    battleGateNote.textContent = "Readiness gate passed. Starting tactical simulation is deliberately outside this slice.";
+    setState("ready", "The release and verified battle-content gate passed on both peers.");
+    battleGateNote.textContent = "Both ready. Starting tactical simulation is deliberately outside this slice.";
+    return;
+  }
+  if (peerConnected && localReady && peerReadiness?.compatible) {
+    battleGateNote.textContent = !localContentReady
+      ? "Waiting for your battle files to finish verifying."
+      : "Local ready. Waiting for your friend to verify their battle files.";
+  }
+}
+
+function sendReadiness(peerId) {
+  if (!commands) throw new Error("Game command channel is not ready");
+  commands.send(
+    peerId,
+    MEDIEVAL_READINESS_COMMAND,
+    createReadinessMessage({
+      ready: true,
+      contentReady: localContentReady,
+      battleLocation: normalizeBattleLocation(battleLocationSelect.value),
+    }),
+  );
+}
+
+// Re-announce readiness when local content verification finishes after the release check.
+function announceReadiness() {
+  if (!session || !currentPeerId || !localReady || !session.readyPeerIds().includes(currentPeerId)) return;
+  try {
+    sendReadiness(currentPeerId);
+  } catch (error) {
+    fail(error);
   }
 }
 
 function discardSession(current) {
+  if (content?.session === current) stopBattleContent();
   commandChannels.get(current)?.close();
   commandChannels.delete(current);
   current.close();
@@ -154,6 +403,7 @@ function discardSession(current) {
 
 function closeSession({ keepInviteCode = false } = {}) {
   intentionalClose = true;
+  stopBattleContent();
   if (session) {
     commandChannels.delete(session);
   }
@@ -201,15 +451,7 @@ function beginReleaseCheck(current, peerId) {
       `Checking Medieval ${MEDIEVAL_RELEASE} against your friend before battle readiness is accepted.`,
     );
     try {
-      if (!commands) throw new Error("Game command channel is not ready");
-      commands.send(
-        peerId,
-        MEDIEVAL_READINESS_COMMAND,
-        createReadinessMessage({
-          ready: true,
-          battleLocation: normalizeBattleLocation(battleLocationSelect.value),
-        }),
-      );
+      sendReadiness(peerId);
       localReady = true;
       readinessSendPending = false;
       if (peerReadiness?.recognized && !peerReadiness.compatible) {
@@ -243,6 +485,7 @@ function wireSession(current, currentCommands) {
     currentPeerId = peerId;
     peerReadiness = readiness;
     renderPeerReadiness(readiness);
+    renderPeerContent(readiness);
 
     if (!readiness.compatible) {
       startButton.disabled = true;
@@ -267,6 +510,7 @@ function wireSession(current, currentCommands) {
     if (current !== session) return;
     lobbyCodeInput.value = current.displayCode;
     presentLobby(current.displayCode);
+    startBattleContent(current);
     setState("connecting", `Private lobby ${current.displayCode} is active. Waiting for the direct peer link.`);
   });
 
@@ -351,6 +595,7 @@ function wireSession(current, currentCommands) {
 
 function createSession() {
   intentionalClose = true;
+  stopBattleContent();
   if (session) {
     commandChannels.delete(session);
   }
@@ -362,7 +607,7 @@ function createSession() {
   const current = new LobbySession({
     apiBase: setupApiBase(),
     topology: "mesh",
-    contentSharing: false,
+    contentSharing: true,
     iceServers: configuredIceServers("iceServers"),
     turnIceServers: configuredIceServers("turnIceServers"),
   });
@@ -436,9 +681,12 @@ startButton.addEventListener("click", () => {
   const allowed = canStartBattle({
     peerConnected: session.readyPeerIds().includes(currentPeerId),
     localReady,
+    localContentReady,
     peerReadiness,
   });
   if (!allowed) return;
+  // Gameplay outranks asset distribution: bulk content stops before the battle begins.
+  pauseBulkContent();
   window.dispatchEvent(
     new CustomEvent("medieval:battle-start-requested", {
       detail: {
@@ -446,6 +694,7 @@ startButton.addEventListener("click", () => {
         peerId: currentPeerId,
         release: MEDIEVAL_RELEASE,
         battleProtocol: MEDIEVAL_BATTLE_PROTOCOL,
+        contentFingerprint: BATTLE_CONTENT_FINGERPRINT,
         battleLocation: normalizeBattleLocation(battleLocationSelect.value),
       },
     }),
@@ -462,6 +711,10 @@ window.addEventListener("beforeunload", () => {
   commands?.close();
   session?.close();
 });
+
+contentSeedToggle.checked = false;
+contentSeedToggle.addEventListener("change", applySeeding);
+stopBattleContent();
 
 localRelease.textContent = `Medieval ${MEDIEVAL_RELEASE} · battle protocol ${MEDIEVAL_BATTLE_PROTOCOL}`;
 const invitedBattleLocation = battleLocationFromUrl(window.location.href);

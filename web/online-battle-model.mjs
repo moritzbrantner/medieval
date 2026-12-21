@@ -1,6 +1,8 @@
+import { BATTLE_CONTENT_FINGERPRINT } from "./battle-content-manifest.mjs";
+
 export const MEDIEVAL_RELEASE = "0.1.0";
 export const MEDIEVAL_BATTLE_PROTOCOL = 1;
-export const MEDIEVAL_READINESS_PROTOCOL = 2;
+export const MEDIEVAL_READINESS_PROTOCOL = 3;
 export const MEDIEVAL_READINESS_COMMAND = "medieval.battle.ready";
 export const READINESS_MESSAGE_TYPE = "medieval-ready";
 export const BATTLE_LOCATIONS = Object.freeze(["mountainPass", "forestClearing", "riverFord"]);
@@ -30,13 +32,19 @@ export function normalizeBattleLocation(value) {
   return location;
 }
 
-export function createReadinessMessage({ ready = true, battleLocation = "mountainPass" } = {}) {
+export function createReadinessMessage({
+  ready = true,
+  battleLocation = "mountainPass",
+  contentReady = false,
+} = {}) {
   return {
     type: READINESS_MESSAGE_TYPE,
     v: MEDIEVAL_READINESS_PROTOCOL,
     ...releaseFingerprint(),
+    contentFingerprint: BATTLE_CONTENT_FINGERPRINT,
     battleLocation: normalizeBattleLocation(battleLocation),
     ready: ready === true,
+    contentReady: contentReady === true,
   };
 }
 
@@ -85,8 +93,10 @@ export function inspectReadinessMessage(
   if (
     typeof message.release !== "string" ||
     !Number.isSafeInteger(message.battleProtocol) ||
+    typeof message.contentFingerprint !== "string" ||
     !BATTLE_LOCATIONS.includes(message.battleLocation) ||
-    typeof message.ready !== "boolean"
+    typeof message.ready !== "boolean" ||
+    typeof message.contentReady !== "boolean"
   ) {
     return {
       recognized: true,
@@ -116,6 +126,17 @@ export function inspectReadinessMessage(
     };
   }
 
+  if (message.contentFingerprint !== BATTLE_CONTENT_FINGERPRINT) {
+    return {
+      recognized: true,
+      compatible: false,
+      ready: message.ready,
+      contentReady: false,
+      fingerprint: { release: message.release, battleProtocol: message.battleProtocol },
+      reason: "Battle content mismatch: your friend's build requires a different battle content set",
+    };
+  }
+
   if (message.battleLocation !== localBattleLocation) {
     return {
       recognized: true,
@@ -131,19 +152,28 @@ export function inspectReadinessMessage(
     recognized: true,
     compatible: true,
     ready: message.ready,
+    contentReady: message.contentReady,
     battleLocation: message.battleLocation,
     fingerprint: { release: message.release, battleProtocol: message.battleProtocol },
+    contentFingerprint: message.contentFingerprint,
     reason: null,
   };
 }
 
-export function canStartBattle({ peerConnected = false, localReady = false, peerReadiness = null } = {}) {
+export function canStartBattle({
+  peerConnected = false,
+  localReady = false,
+  localContentReady = false,
+  peerReadiness = null,
+} = {}) {
   return Boolean(
     peerConnected &&
       localReady &&
+      localContentReady &&
       peerReadiness?.recognized &&
       peerReadiness.compatible &&
-      peerReadiness.ready,
+      peerReadiness.ready &&
+      peerReadiness.contentReady,
   );
 }
 

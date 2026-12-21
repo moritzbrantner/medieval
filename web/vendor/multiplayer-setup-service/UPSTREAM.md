@@ -1,11 +1,14 @@
 # multiplayer-setup-service browser source pin
 
-These browser files are copied without modification from `moritzbrantner/multiplayer-setup-service` at commit `73cfb7fedde73195a42c7edaada57aaf8372a67b`:
+These browser files are copied without modification from `moritzbrantner/multiplayer-setup-service` at commit `556f1aa2ac889acffd5b2b27163fca10f1901793`, the last upstream revision that ships the browser sources as JavaScript (upstream migrated to TypeScript afterwards):
 
-- `lobby-session.js` — Git blob `4cc08e8ee9e10e68d33a4198033d74675236760b`
-- `resilient-lobby-session.js` — Git blob `6f9e7e425f88d896915719a8c1d38828d8559e26`
-- `game-commands.js` — Git blob `3b9c2b9c1177b128501c979da837d4b16d342c64`
+- `lobby-session.js`, `resilient-lobby-session.js` — lobby identity, signaling, WebRTC recovery
+- `game-commands.js` — reliable game command channel
+- `content-verification.js`, `verified-chunk-store.js`, `persistent-verified-chunk-store.js` — trusted manifest checks and the release-scoped verified cache
+- `content-seeder-discovery.js`, `content-peer-pool.js`, `content-upload-budget.js`, `content-chunk-exchange.js`, `content-swarm-downloader.js` — opt-in peer content sharing
 
-Medieval vendors this exact browser foundation because its Tauri CSP keeps scripts self-hosted. Product-specific release compatibility, readiness semantics, and battle authority remain outside these vendored files.
+The Git blob of every file is asserted in `web-tests/online-battle-readiness.test.mjs`.
 
-When updating the pin, replace the source files from one exact upstream revision and update the blob assertions in `web-tests/online-battle-readiness.test.mjs`. Do not patch the vendored transport or command helper locally.
+Medieval vendors this exact browser foundation because its Tauri CSP keeps scripts self-hosted. Product-specific release compatibility, readiness semantics, battle content selection, and battle authority remain outside these vendored files.
+
+When updating the pin, replace the source files from one exact upstream revision and update the blob assertions. Do not patch the vendored transport or content helpers locally.
