@@ -1,8 +1,8 @@
 use std::collections::BTreeSet;
 
 use medieval_core::{
-    BattlePoint, BattleSide, DeploymentZone, FlatBattlefield, Formation, SiegeEngineKind,
-    SiegeObjectiveStatus, TacticalBattle, TacticalBattleState, TacticalTerrain,
+    BattlePoint, BattleSide, DeploymentZone, FactionPresentation, FlatBattlefield, Formation,
+    SiegeEngineKind, SiegeObjectiveStatus, TacticalBattle, TacticalBattleState, TacticalTerrain,
     TacticalTerrainCell, UnitKind,
 };
 
@@ -245,6 +245,10 @@ pub struct BattleRenderSnapshot {
     pub siege: Option<RenderSiegeSnapshot>,
     /// Siege engines in core order; empty outside a siege or without engines.
     pub siege_engines: Vec<RenderSiegeEngine>,
+    /// Attacker then defender faction presentation IDs from the core faction
+    /// definitions; `None` outside a campaign battle or for a faction without
+    /// presentation. Display only: the renderer never infers allegiance from it.
+    pub side_presentation: [Option<FactionPresentation>; 2],
     pub camera: Camera3d,
     pub units: Vec<RenderUnitInstance>,
 }
@@ -351,6 +355,12 @@ impl BattleRenderSnapshot {
             river_crossing_cells: battle.terrain().river_crossing_cells().to_vec(),
             siege,
             siege_engines,
+            side_presentation: [BattleSide::Attacker, BattleSide::Defender].map(|side| {
+                battle
+                    .side_faction_id(side)
+                    .and_then(medieval_core::faction_presentation)
+                    .cloned()
+            }),
             camera: view.camera,
             units,
         }

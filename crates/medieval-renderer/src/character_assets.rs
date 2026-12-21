@@ -1,8 +1,9 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use bytemuck::{Pod, Zeroable};
 use serde::Deserialize;
 
+use crate::heraldry::{HeraldryPackage, MAX_PALETTE_SLOTS};
 use crate::soldier_motion::{BodyPlan, JOINT_LEFT_LEG, JOINT_RIGHT_LEG, LimbBounds, SoldierRig};
 
 const SOLDIER_OBJ: &str = include_str!("../assets/characters/soldier.obj");
@@ -12,6 +13,8 @@ const MATERIALS_JSON: &str = include_str!("../assets/characters/materials.json")
 const HORSE_OBJ: &str = include_str!("../assets/cavalry/horse.obj");
 const RIDER_OBJ: &str = include_str!("../assets/cavalry/rider.obj");
 const CAVALRY_JSON: &str = include_str!("../assets/cavalry/cavalry.json");
+/// Heraldry UV of character parts that do not display the device.
+pub(crate) const NO_HERALDRY: f32 = -1.0;
 const MATERIAL_ROLES: [&str; 7] = [
     "cloth-primary",
     "cloth-secondary",
@@ -27,14 +30,15 @@ const MATERIAL_ROLES: [&str; 7] = [
 pub(crate) struct CharacterVertex {
     pub(crate) position_role: [f32; 4],
     pub(crate) normal_padding: [f32; 4],
-    /// Rigid skin: joint index, sole-lift weight (1 at the sole, 0 at the hip).
+    /// Rigid skin: joint index, sole-lift weight (1 at the sole, 0 at the
+    /// hip), then the heraldic face UV, or [`NO_HERALDRY`] off heraldic parts.
     pub(crate) skin: [f32; 4],
 }
 
 #[repr(C)]
 #[derive(Copy, Clone, Debug, PartialEq, Pod, Zeroable)]
 pub(crate) struct CharacterPaletteUniform {
-    pub(crate) colors: [[f32; 4]; 14],
+    pub(crate) colors: [[f32; 4]; MAX_PALETTE_SLOTS * MATERIAL_ROLES.len()],
 }
 
 #[derive(Debug)]
@@ -82,6 +86,7 @@ pub(crate) struct CharacterAssetPack {
     pub(crate) cavalry: CharacterMeshAsset,
     pub(crate) cavalry_package: CavalryPackage,
     pub(crate) palette: CharacterPaletteUniform,
+    pub(crate) heraldry: HeraldryPackage,
 }
 
 #[derive(Deserialize)]
@@ -143,21 +148,24 @@ impl CharacterAssetPack {
         if manifest.schema_version != 1 || manifest.recipe_version != "1" {
             return Err("unsupported packaged character material contract".to_owned());
         }
+        let heraldry = HeraldryPackage::packaged()?;
         let palette = CharacterPaletteUniform {
-            colors: palette_colors(&manifest)?,
+            colors: palette_colors(&manifest, &heraldry)?,
         };
+        let heraldic = &heraldry.heraldic_groups;
         let infantry = |archetype, obj| -> Result<CharacterMeshAsset, String> {
             let source = MeshSource {
                 obj,
                 bindings: binding(&manifest, archetype)?,
                 offset: [0.0; 3],
             };
-            load_character_mesh(archetype, BodyPlan::Humanoid, &[source], None)
+            load_character_mesh(archetype, BodyPlan::Humanoid, &[source], None, heraldic)
         };
         let soldier = infantry("soldier", SOLDIER_OBJ)?;
         let archer = infantry("archer", ARCHER_OBJ)?;
         let knight = infantry("knight", KNIGHT_OBJ)?;
-        let (cavalry, cavalry_package) = match load_cavalry(HORSE_OBJ, RIDER_OBJ, CAVALRY_JSON) {
+        let cavalry = load_cavalry(HORSE_OBJ, RIDER_OBJ, CAVALRY_JSON, heraldic);
+        let (cavalry, cavalry_package) = match cavalry {
             Ok(cavalry) => (cavalry, CavalryPackage::HorseAndRider),
             Err(reason) => (knight, CavalryPackage::InfantryKnightFallback { reason }),
         };
@@ -167,6 +175,7 @@ impl CharacterAssetPack {
             cavalry,
             cavalry_package,
             palette,
+            heraldry,
         })
     }
 
@@ -181,7 +190,12 @@ impl CharacterAssetPack {
 
 /// The horse-and-rider package: one rigid-part character whose rider sits on
 /// the saddle seat, so a mounted soldier stays a single GPU instance.
-fn load_cavalry(horse: &str, rider: &str, manifest: &str) -> Result<CharacterMeshAsset, String> {
+fn load_cavalry(
+    horse: &str,
+    rider: &str,
+    manifest: &str,
+    heraldic_groups: &BTreeSet<String>,
+) -> Result<CharacterMeshAsset, String> {
     let manifest: CavalryManifest = serde_json::from_str(manifest)
         .map_err(|error| format!("invalid packaged cavalry manifest: {error}"))?;
     if manifest.schema_version != 1 || manifest.recipe_version != "1" {
@@ -204,6 +218,7 @@ fn load_cavalry(horse: &str, rider: &str, manifest: &str) -> Result<CharacterMes
             },
         ],
         Some(seat),
+        heraldic_groups,
     )
 }
 
@@ -217,27 +232,36 @@ fn binding<'a>(
         .ok_or_else(|| format!("character material manifest is missing {archetype} bindings"))
 }
 
-fn palette_colors(manifest: &MaterialManifest) -> Result<[[f32; 4]; 14], String> {
-    let mut colors = [[0.0; 4]; 14];
-    for (side_index, palette_id) in ["burgundy", "azure"].iter().enumerate() {
-        let palette = manifest
-            .palettes
-            .iter()
-            .find(|palette| palette.id == *palette_id)
-            .ok_or_else(|| {
-                format!("character material manifest is missing {palette_id} palette")
-            })?;
+fn palette_colors(
+    manifest: &MaterialManifest,
+    heraldry: &HeraldryPackage,
+) -> Result<[[f32; 4]; MAX_PALETTE_SLOTS * MATERIAL_ROLES.len()], String> {
+    let base_id = &heraldry.base_palette;
+    let base = manifest
+        .palettes
+        .iter()
+        .find(|palette| palette.id == *base_id)
+        .ok_or_else(|| format!("character material manifest is missing {base_id} palette"))?;
+    let unorm = |[r, g, b]: [u8; 3]| [r, g, b, 255].map(|channel| f32::from(channel) / 255.0);
+    let mut colors = [[0.0; 4]; MAX_PALETTE_SLOTS * MATERIAL_ROLES.len()];
+    // Heraldry tinctures replace the cloth roles; every other role keeps the
+    // base material palette.
+    for (slot, palette) in heraldry.palettes.iter().enumerate() {
         for (role_index, role) in MATERIAL_ROLES.iter().enumerate() {
-            let material = palette
-                .materials
-                .iter()
-                .find(|material| material.id == *role)
-                .ok_or_else(|| {
-                    format!("character palette {palette_id} is missing material role {role}")
-                })?;
-            colors[side_index * MATERIAL_ROLES.len() + role_index] = material
-                .base_color_srgb8
-                .map(|channel| f32::from(channel) / 255.0);
+            let color = match *role {
+                "cloth-primary" => unorm(palette.field_srgb8),
+                "cloth-secondary" => unorm(palette.charge_srgb8),
+                _ => base
+                    .materials
+                    .iter()
+                    .find(|material| material.id == *role)
+                    .ok_or_else(|| {
+                        format!("character palette {base_id} is missing material role {role}")
+                    })?
+                    .base_color_srgb8
+                    .map(|channel| f32::from(channel) / 255.0),
+            };
+            colors[slot * MATERIAL_ROLES.len() + role_index] = color;
         }
     }
     Ok(colors)
@@ -248,6 +272,7 @@ fn load_character_mesh(
     plan: BodyPlan,
     sources: &[MeshSource<'_>],
     seat: Option<[f32; 3]>,
+    heraldic_groups: &BTreeSet<String>,
 ) -> Result<CharacterMeshAsset, String> {
     let mut vertices = Vec::new();
     let mut limbs = LimbBounds {
@@ -285,10 +310,13 @@ fn load_character_mesh(
                         vertices.push(CharacterVertex {
                             position_role: [point.x + dx, point.y + dy, point.z + dz, role as f32],
                             normal_padding: [normal.x, normal.y, normal.z, 0.0],
-                            skin: [joint as f32, 0.0, 0.0, 0.0],
+                            skin: [joint as f32, 0.0, NO_HERALDRY, NO_HERALDRY],
                         });
                     }
                 }
+            }
+            if heraldic_groups.contains(group) {
+                project_heraldry_uv(&mut vertices[first_vertex..]);
             }
             if let Some(limb) = plan.limb_for_group(group) {
                 limbs.joints[limb] = vertices[first_vertex..]
@@ -320,6 +348,33 @@ fn load_character_mesh(
     Ok(CharacterMeshAsset { vertices, rig })
 }
 
+/// Projects a heraldic part onto its broad face: `u` runs along the wider
+/// horizontal extent, `v` up the part. The thinnest axis is the face normal.
+fn project_heraldry_uv(vertices: &mut [CharacterVertex]) {
+    let Some((min, max)) = vertices
+        .iter()
+        .map(|vertex| {
+            let [x, y, z, _] = vertex.position_role;
+            ([x, y, z], [x, y, z])
+        })
+        .reduce(|(min, max), (point, _)| {
+            (
+                std::array::from_fn(|axis| min[axis].min(point[axis])),
+                std::array::from_fn(|axis| max[axis].max(point[axis])),
+            )
+        })
+    else {
+        return;
+    };
+    let extent: [f32; 3] = std::array::from_fn(|axis| (max[axis] - min[axis]).max(1.0));
+    let u_axis = if extent[0] >= extent[2] { 0 } else { 2 };
+    for vertex in vertices {
+        let point = vertex.position_role;
+        vertex.skin[2] = (point[u_axis] - min[u_axis]) / extent[u_axis];
+        vertex.skin[3] = (point[1] - min[1]) / extent[1];
+    }
+}
+
 fn material_role(material: &str) -> Result<usize, String> {
     MATERIAL_ROLES
         .iter()
@@ -330,6 +385,10 @@ fn material_role(material: &str) -> Result<usize, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn heraldic() -> BTreeSet<String> {
+        HeraldryPackage::packaged().unwrap().heraldic_groups
+    }
 
     #[test]
     fn packaged_character_assets_are_valid_and_distinct() {
@@ -345,7 +404,7 @@ mod tests {
 
     #[test]
     fn cavalry_package_is_a_mount_with_a_seated_rider() {
-        let cavalry = load_cavalry(HORSE_OBJ, RIDER_OBJ, CAVALRY_JSON).unwrap();
+        let cavalry = load_cavalry(HORSE_OBJ, RIDER_OBJ, CAVALRY_JSON, &heraldic()).unwrap();
         let joint_of = |vertex: &CharacterVertex| vertex.skin[0] as usize;
         let max_y = |joint: usize| {
             cavalry
@@ -379,18 +438,18 @@ mod tests {
         let missing_binding =
             CAVALRY_JSON.replace("\"saddle\": \"leather\"", "\"unused\": \"leather\"");
         assert!(
-            load_cavalry(HORSE_OBJ, RIDER_OBJ, &missing_binding)
+            load_cavalry(HORSE_OBJ, RIDER_OBJ, &missing_binding, &heraldic())
                 .unwrap_err()
                 .contains("saddle has no material binding")
         );
         let no_foreleg = HORSE_OBJ.replace("g fore-left-leg", "g barrel");
         assert!(
-            load_cavalry(&no_foreleg, RIDER_OBJ, CAVALRY_JSON)
+            load_cavalry(&no_foreleg, RIDER_OBJ, CAVALRY_JSON, &heraldic())
                 .unwrap_err()
                 .contains("missing its left arm or foreleg")
         );
-        assert!(load_cavalry(HORSE_OBJ, RIDER_OBJ, "{}").is_err());
-        assert!(load_cavalry("", RIDER_OBJ, CAVALRY_JSON).is_err());
+        assert!(load_cavalry(HORSE_OBJ, RIDER_OBJ, "{}", &heraldic()).is_err());
+        assert!(load_cavalry("", RIDER_OBJ, CAVALRY_JSON, &heraldic()).is_err());
     }
 
     #[test]
@@ -404,5 +463,33 @@ mod tests {
             assets.palette.colors[7],
             [43.0 / 255.0, 78.0 / 255.0, 132.0 / 255.0, 1.0]
         );
+        // Faction tinctures follow the field palettes; non-cloth roles keep
+        // the base material palette.
+        let england = 2 * MATERIAL_ROLES.len();
+        assert_eq!(
+            assets.palette.colors[england],
+            [158.0 / 255.0, 32.0 / 255.0, 38.0 / 255.0, 1.0]
+        );
+        assert_eq!(assets.palette.colors[england + 2], assets.palette.colors[2]);
+    }
+
+    #[test]
+    fn only_heraldic_parts_carry_a_device_uv() {
+        let assets = CharacterAssetPack::load().unwrap();
+        for (mesh, expected) in [
+            (&assets.soldier, true),
+            (&assets.archer, false),
+            (&assets.cavalry, true),
+        ] {
+            let heraldic: Vec<_> = mesh
+                .vertices
+                .iter()
+                .filter(|vertex| vertex.skin[2] != NO_HERALDRY)
+                .collect();
+            assert_eq!(!heraldic.is_empty(), expected);
+            assert!(heraldic.iter().all(|vertex| {
+                (0.0..=1.0).contains(&vertex.skin[2]) && (0.0..=1.0).contains(&vertex.skin[3])
+            }));
+        }
     }
 }
