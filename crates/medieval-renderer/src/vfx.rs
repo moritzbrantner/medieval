@@ -310,7 +310,7 @@ fn live_effects(snapshot: &BattleRenderSnapshot) -> Vec<Effect> {
 
 /// The enemy `unit` is in core melee contact with through its engagement
 /// target, using the core contact distance.
-fn melee_partner<'a>(
+pub(crate) fn melee_partner<'a>(
     snapshot: &'a BattleRenderSnapshot,
     unit: &RenderUnitInstance,
 ) -> Option<&'a RenderUnitInstance> {
@@ -328,7 +328,7 @@ fn melee_partner<'a>(
         .then_some(target)
 }
 
-fn is_moving(unit: &RenderUnitInstance) -> bool {
+pub(crate) fn is_moving(unit: &RenderUnitInstance) -> bool {
     unit.speed_mm_per_tick > 0
         && (unit.routed
             || unit

@@ -1,4 +1,5 @@
 import init, {
+  battle_sandbox_audio_frame,
   battle_sandbox_control,
   battle_sandbox_campaign_result,
   battle_sandbox_frame,
@@ -18,6 +19,7 @@ import init, {
   battle_sandbox_unit_viewport,
 } from "./pkg/medieval_web_battle.js";
 import { attachBattleInputBindings } from "./battle-input-bindings.js";
+import { createBattleAudio } from "./battle-audio.js";
 
 const canvas = document.querySelector("#battle-canvas");
 const stateText = document.querySelector("#battle-state");
@@ -30,6 +32,7 @@ const stopButton = document.querySelector("#stop-units");
 const lineFormationButton = document.querySelector("#line-formation");
 const columnFormationButton = document.querySelector("#column-formation");
 const fitButton = document.querySelector("#fit-camera");
+const soundButton = document.querySelector("#battle-sound");
 const resetButton = document.querySelector("#reset-battle");
 const armySetup = document.querySelector("#army-setup");
 const battleStage = document.querySelector("#battle-stage");
@@ -65,6 +68,17 @@ const requestedAtmosphere = new URLSearchParams(window.location.search).get("atm
 if (atmosphereProfiles.has(requestedAtmosphere)) atmosphereSelect.value = requestedAtmosphere;
 
 let currentStatus;
+// Presentation only: Rust projects the voices, this page plays them. Audio
+// failures are silent and never reach the battle.
+const battleAudio = createBattleAudio();
+const unlockAudio = () => battleAudio.unlock();
+window.addEventListener("pointerdown", unlockAudio, { capture: true });
+window.addEventListener("keydown", unlockAudio, { capture: true });
+soundButton.addEventListener("click", () => {
+  battleAudio.setMuted(!battleAudio.muted);
+  soundButton.setAttribute("aria-pressed", String(!battleAudio.muted));
+  soundButton.textContent = battleAudio.muted ? "Sound off" : "Sound on";
+});
 const controlsE2E = new URLSearchParams(window.location.search).has("e2e-controls");
 let animationActive = false;
 const campaignMode = new URLSearchParams(window.location.search).has("campaign");
@@ -238,6 +252,7 @@ window.addEventListener("message", (event) => {
   beginCampaignBattle(event.data.seed);
 });
 returnCampaignButton.addEventListener("click", () => {
+  battleAudio.silence();
   window.parent.postMessage({ kind: "medieval-campaign-battle-exit" }, window.location.origin);
 });
 
@@ -580,11 +595,21 @@ function animate(timestamp) {
     }
   } catch (error) {
     animationActive = false;
+    battleAudio.silence();
     reportError(error);
     stateText.textContent = "Battle sandbox stopped.";
     return;
   }
+  playBattleAudio();
   requestAnimationFrame(animate);
+}
+
+function playBattleAudio() {
+  try {
+    battleAudio.update(battle_sandbox_audio_frame());
+  } catch {
+    // Missing audio is silence; it never stops the battle.
+  }
 }
 
 canvas.addEventListener("pointerdown", (event) => {

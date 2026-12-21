@@ -814,6 +814,39 @@ that a minimal form or nothing for foot dust), and admits effects by priority
 `GpuBattleRenderer::set_vfx_budget` for performance pressure, and
 `GpuBattleRenderer::vfx_stats` reports culled, dropped and drawn effects.
 
+### Battle audio
+
+`crates/medieval-renderer/src/audio.rs` projects one render snapshot into a
+`BattleAudioFrame`: a bounded list of voices, each with a stable id, a
+`BattleSound`, an `AudioCategory`, a gain (`0..=1`) and a stereo pan from the
+camera. It reads the same core-reported state as the VFX and nothing else:
+
+- **Ambience.** A wind bed always, plus a rain bed under a rain atmosphere
+  profile. Deployment, finished battles and a paused sandbox play ambience only.
+- **Beds.** Moving formations play `march` (knights and charging cavalry
+  `gallop`), units in core melee contact play `melee` at the contact point and
+  routed units play `rout`. Beds of one sound are merged per 40 m cluster cell,
+  weighted by soldiers (full intensity at 160 soldiers, square-root scaled), and
+  keep their id while the merged group stays in the cell.
+- **One-shots.** Each recorded `RangedShot` plays its release (`volley` or
+  `catapultLaunch`) within 6 ticks of its pulse and its landing (`arrowImpact`
+  or `stoneImpact`) after the VFX flight time; cavalry in charge `Contact` plays
+  `chargeImpact`.
+
+Gain falls off beyond 60 m from the camera eye. Voices under 0.02 are dropped,
+at most two beds of one sound compete, and `AudioBudget::DEFAULT` admits the 8
+loudest beds and 6 loudest one-shots, so soldier count never implies voices.
+
+The browser sandbox reads `battle_sandbox_audio_frame()` every animation frame;
+the desktop main webview polls the `native_battle_audio_frame` command every
+100 ms while the battle window runs. Both play frames through
+`web/battle-audio.js`, which synthesizes every sound procedurally into Web Audio
+buffers (no audio asset to fetch or license) and routes voices through master,
+`ambience`, `effects`, `music` and `interface` gains for the settings work. The
+player starts after the first user gesture, the battle HUD has a Sound on/off
+toggle, and any audio failure is silence: no audio path reports back to the
+battle or stops the frame loop.
+
 ### Group movement and queued attack-move
 
 `GroupMovementOrder` uses the selected units' integer centroid as its destination
