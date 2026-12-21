@@ -16,8 +16,8 @@ mod native_battle;
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 use native_battle::{
-    close_native_campaign_battle, control_native_battle, native_campaign_battle_status,
-    open_native_battle_renderer, open_native_campaign_battle,
+    close_native_campaign_battle, control_native_battle, native_battle_audio_frame,
+    native_campaign_battle_status, open_native_battle_renderer, open_native_campaign_battle,
 };
 
 const SAVE_FILE_NAME: &str = "campaign-save.json";
@@ -474,6 +474,12 @@ fn close_native_campaign_battle() -> Result<(), String> {
     Err("native campaign battles are currently desktop-only".to_owned())
 }
 
+#[cfg(any(target_os = "android", target_os = "ios"))]
+#[tauri::command]
+fn native_battle_audio_frame() -> Result<Option<()>, String> {
+    Ok(None)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default().manage(GameState::default());
@@ -507,6 +513,7 @@ pub fn run() {
             open_native_campaign_battle,
             native_campaign_battle_status,
             close_native_campaign_battle,
+            native_battle_audio_frame,
             end_player_turn,
             open_native_battle_renderer,
             control_native_battle

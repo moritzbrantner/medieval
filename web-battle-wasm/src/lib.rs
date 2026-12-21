@@ -7,8 +7,8 @@ use medieval_core::{
     TacticalTerrainProfile, TacticalUnit, UnitKind,
 };
 use medieval_renderer::{
-    AtmosphereFixture, AtmospherePackage, AtmosphereProfile, BattleRenderSnapshot,
-    GpuBattleRenderer,
+    AtmosphereFixture, AtmospherePackage, AtmosphereProfile, AudioBudget, BattleAudioFrame,
+    BattleRenderSnapshot, GpuBattleRenderer,
 };
 use serde::{Deserialize, Serialize};
 use wasm_bindgen::{JsCast, prelude::*};
@@ -1386,6 +1386,21 @@ pub fn battle_sandbox_status() -> Result<String, JsValue> {
             .as_ref()
             .ok_or_else(|| js_error("battle sandbox has not been initialized"))?;
         status_result(sandbox)
+    })
+}
+
+/// The presentation-only battlefield audio voices of the current frame.
+/// Pause plays ambience only. Reading it never changes the battle.
+#[wasm_bindgen]
+pub fn battle_sandbox_audio_frame() -> Result<String, JsValue> {
+    SANDBOX.with(|slot| {
+        let slot = slot.borrow();
+        let sandbox = slot
+            .as_ref()
+            .ok_or_else(|| js_error("battle sandbox has not been initialized"))?;
+        let frame =
+            BattleAudioFrame::project(&sandbox.snapshot(), !sandbox.paused, AudioBudget::DEFAULT);
+        serde_json::to_string(&frame).map_err(js_error)
     })
 }
 

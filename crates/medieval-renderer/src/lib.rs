@@ -25,3 +25,6 @@ pub use vegetation::{VegetationLayer, VegetationLod, VegetationStats};
 
 mod vfx;
 pub use vfx::{VfxBudget, VfxStats};
+
+mod audio;
+pub use audio::{AudioBudget, AudioCategory, AudioVoice, BattleAudioFrame, BattleSound};
