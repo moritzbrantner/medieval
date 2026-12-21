@@ -184,6 +184,7 @@ fn validate_army_selection(selection: SandboxArmySelection) -> Result<(), String
 struct SandboxStatus {
     tick: u64,
     terrain_vertices: u32,
+    cavalry: CavalryStatus,
     battle_state: TacticalBattleState,
     paused: bool,
     speed_multiplier: f64,
@@ -251,6 +252,13 @@ fn unit_order_status(unit: &TacticalUnit) -> UnitOrderStatus {
             .then(|| unit.engagement_target().map(str::to_owned))
             .flatten(),
     }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CavalryStatus {
+    package: &'static str,
+    instances: u32,
 }
 
 #[derive(Serialize)]
@@ -715,6 +723,10 @@ impl BrowserSandbox {
         serde_json::to_string(&SandboxStatus {
             tick: self.battle.tick(),
             terrain_vertices: self.renderer.terrain_vertex_count(),
+            cavalry: CavalryStatus {
+                package: self.renderer.cavalry_package().id(),
+                instances: self.renderer.cavalry_instance_count(),
+            },
             battle_state: self.battle.state(),
             paused: self.paused,
             speed_multiplier: self.speed.multiplier(),

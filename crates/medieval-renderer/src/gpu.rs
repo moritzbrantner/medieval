@@ -10,7 +10,7 @@ use wgpu::util::DeviceExt;
 use crate::{
     BattleRenderSnapshot, Camera3d, RenderSiegeArea, RenderSiegeCapture, RenderSiegeEngine,
     RenderSiegeTower, TerrainMesh, TerrainVertex,
-    character_assets::{CharacterAssetPack, CharacterMeshAsset, CharacterVertex},
+    character_assets::{CavalryPackage, CharacterAssetPack, CharacterMeshAsset, CharacterVertex},
     soldier_motion::{
         AnimationState, POSE_PALETTE_BLOCKS, PosePaletteUniform, SoldierPresentation, SoldierRig,
         combat_stance, engagement_approach, fallen_soldiers, present_soldier, soldier_animation,
@@ -22,6 +22,8 @@ use crate::{
 };
 
 const SOLDIER_CENTER_Y_MM: f32 = 900.0;
+/// Character batch drawing core `Knights`: horse and rider, or the fallback.
+const CAVALRY_ARCHETYPE: usize = 2;
 const DEPLOYMENT_BOUNDARY_HALF_WIDTH_MM: f32 = 180.0;
 const DEPLOYMENT_BOUNDARY_HEIGHT_MM: f32 = 40.0;
 const FOREST_TREES_PER_CELL: u32 = 4;
@@ -609,6 +611,7 @@ pub struct GpuBattleRenderer {
     world_instance_count: u32,
     character_batches: [CharacterGpuBatch; 3],
     rigs: [SoldierRig; 3],
+    cavalry_package: CavalryPackage,
     instance_count: u32,
     camera: Camera3d,
     battlefield: FlatBattlefield,
@@ -723,7 +726,7 @@ impl GpuBattleRenderer {
         let character_batches = [
             character_batch("Medieval soldier mesh", &assets.soldier),
             character_batch("Medieval archer mesh", &assets.archer),
-            character_batch("Medieval knight mesh", &assets.knight),
+            character_batch("Medieval cavalry mesh", &assets.cavalry),
         ];
         let rigs = assets.rigs();
         Self {
@@ -742,6 +745,7 @@ impl GpuBattleRenderer {
             world_instance_count: 0,
             character_batches,
             rigs,
+            cavalry_package: assets.cavalry_package.clone(),
             instance_count: 0,
             camera,
             battlefield,
@@ -879,6 +883,18 @@ impl GpuBattleRenderer {
     #[must_use]
     pub const fn terrain_vertex_count(&self) -> u32 {
         self.terrain_batch.vertex_count
+    }
+
+    /// The package drawing core `Knights` units in this renderer.
+    #[must_use]
+    pub const fn cavalry_package(&self) -> &CavalryPackage {
+        &self.cavalry_package
+    }
+
+    /// Mounted soldiers (living and fallen) in the last uploaded snapshot.
+    #[must_use]
+    pub const fn cavalry_instance_count(&self) -> u32 {
+        self.character_batches[CAVALRY_ARCHETYPE].instance_count
     }
 
     #[must_use]
@@ -1061,9 +1077,10 @@ fn gpu_instances(snapshot: &BattleRenderSnapshot, rigs: &[SoldierRig; 3]) -> Gpu
 
     let mut characters = [Vec::new(), Vec::new(), Vec::new()];
     for unit in &snapshot.units {
+        // Core unit kind is the only classification input for the archetype.
         let archetype = match unit.unit_kind {
             Some(UnitKind::Archers) => 1,
-            Some(UnitKind::Knights) => 2,
+            Some(UnitKind::Knights) => CAVALRY_ARCHETYPE,
             Some(UnitKind::Levy | UnitKind::Spearmen) | None => 0,
         };
         // Stances follow core engagement targets; a unit still closing on its

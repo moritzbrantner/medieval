@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "id": "medieval-cavalry-package",
+  "recipeVersion": "1",
+  "coordinateSystem": "right-handed-y-up",
+  "unit": "millimeter",
+  "mount": {
+    "fileName": "horse.obj",
+    "bindings": {
+      "hind-left-leg": "wood",
+      "hind-right-leg": "wood",
+      "fore-left-leg": "wood",
+      "fore-right-leg": "wood",
+      "hind-left-hoof": "leather",
+      "hind-right-hoof": "leather",
+      "fore-left-hoof": "leather",
+      "fore-right-hoof": "leather",
+      "barrel": "wood",
+      "caparison": "cloth-primary",
+      "neck": "wood",
+      "mane": "leather",
+      "muzzle": "wood",
+      "tail": "leather",
+      "saddle": "leather"
+    }
+  },
+  "rider": {
+    "fileName": "rider.obj",
+    "seatMm": [
+      0,
+      1435,
+      -60
+    ],
+    "bindings": {
+      "rider-torso": "steel",
+      "rider-surcoat": "cloth-primary",
+      "rider-helmet": "steel",
+      "rider-left-thigh": "steel",
+      "rider-right-thigh": "steel",
+      "rider-left-shin": "steel",
+      "rider-right-shin": "steel",
+      "rider-left-arm": "steel",
+      "rider-right-arm": "steel",
+      "rider-shield": "cloth-secondary",
+      "lance": "wood",
+      "pennon": "cloth-primary"
+    }
+  }
+}

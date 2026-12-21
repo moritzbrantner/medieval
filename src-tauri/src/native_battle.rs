@@ -855,6 +855,36 @@ mod tests {
         );
     }
 
+    #[test]
+    fn native_campaign_knights_render_through_the_cavalry_package() {
+        let mut campaign = medieval_core::new_campaign();
+        campaign.move_army("england-main", "paris").unwrap();
+        let battle = TacticalBattle::from_campaign_seed(
+            FlatBattlefield::new(120_000, 80_000),
+            campaign.pending_tactical_battle_seed().unwrap(),
+        )
+        .unwrap();
+        let session = NativeBattleSession {
+            controls: TacticalControls::new(&battle, BattleSide::Attacker),
+            battle,
+            player_side: BattleSide::Attacker,
+            input: DesktopInputState::default(),
+            last_tick_at: None,
+            tick_remainder: Duration::ZERO,
+        };
+        let snapshot = session.snapshot();
+        assert!(
+            snapshot.units.iter().any(|unit| unit.unit_kind
+                == Some(medieval_core::UnitKind::Knights)
+                && !unit.soldier_centers_mm.is_empty()),
+            "the campaign battle fields a knight formation"
+        );
+        assert_eq!(
+            medieval_renderer::CavalryPackage::packaged(),
+            medieval_renderer::CavalryPackage::HorseAndRider
+        );
+    }
+
     fn start_battle(session: &mut NativeBattleSession) {
         session
             .controls

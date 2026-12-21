@@ -351,6 +351,20 @@ cover, detours and interception interrupt momentum. Repeating the same engagemen
 order does not restart momentum or recovery. Core serialization and browser status
 retain charge state; historical records lacking it do not acquire charge bonuses.
 
+## Cavalry presentation
+
+Core `Knights` are the only cavalry classification the renderer reads. They draw
+through the Medieval-owned horse-and-rider package in
+`crates/medieval-renderer/assets/cavalry` (regenerate with
+`node scripts/build-cavalry-assets.mjs`): one rigid-part character per mounted
+soldier whose horse body, hind legs and forelegs ride the pelvis, leg and arm
+joints and whose seated rider rides the torso joint. Mount clips trot on diagonal
+leg pairs, run at charge pace from the same core-derived gait, and fall onto their
+side on core-reported deaths; charge truth stays in core. Each mounted soldier is
+one instance in the same pose-palette batch as infantry. If the package fails
+validation, knights fall back to the infantry knight package and the renderer
+reports `infantry-knight-fallback`; battle state is never touched.
+
 ## Siege gate assault
 
 A siege gate has core-owned integrity (`SiegeBattleState::gate_integrity`,
