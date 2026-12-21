@@ -1,8 +1,32 @@
+import { createBattleAudio } from "./battle-audio.js";
+
 const nativeBattleButton = document.querySelector("#open-native-battle");
 const battleSandboxButton = document.querySelector("#open-battle-sandbox");
 const nativeBattleStatus = document.querySelector("#native-battle-status");
 const sandboxBattleLocation = document.querySelector("#sandbox-battle-location");
 const onlineBattleLocation = document.querySelector("#online-battle-location");
+
+// The desktop battle window has no webview, so this page plays the Rust-projected
+// battlefield audio of the open window. Audio failures are silent.
+const NATIVE_AUDIO_POLL_MS = 100;
+const nativeBattleAudio = createBattleAudio();
+let nativeAudioRun = 0;
+
+async function playNativeBattleAudio(invoke) {
+  const run = ++nativeAudioRun;
+  try {
+    for (;;) {
+      const frame = await invoke("native_battle_audio_frame");
+      if (run !== nativeAudioRun || !frame) break;
+      nativeBattleAudio.update(frame);
+      await new Promise((resolve) => setTimeout(resolve, NATIVE_AUDIO_POLL_MS));
+    }
+  } catch {
+    // Missing audio is silence; it never affects the battle.
+  } finally {
+    if (run === nativeAudioRun) nativeBattleAudio.silence();
+  }
+}
 
 const TACTICAL_INPUT_EVENT = "medieval:tactical-input";
 const tacticalKeys = new Set([
@@ -162,8 +186,10 @@ async function openBattlePreview(location = "mountainPass") {
   if (nativeBattleButton) nativeBattleButton.disabled = true;
   if (battleSandboxButton) battleSandboxButton.disabled = true;
   nativeBattleStatus.textContent = "Opening the Rust/wgpu tactical renderer…";
+  nativeBattleAudio.unlock();
   try {
     const result = await invoke("open_native_battle_renderer", { location });
+    playNativeBattleAudio(invoke);
     inputSequence = 0;
     inputQueue = Promise.resolve();
     browserInputActive = Boolean(result?.browserInput);
@@ -189,7 +215,9 @@ battleSandboxButton?.addEventListener("click", () =>
 export async function openCampaignBattle(seed) {
   const invoke = window.__TAURI__?.core?.invoke;
   if (!invoke) throw new Error("The desktop battle runtime is unavailable.");
+  nativeBattleAudio.unlock();
   const opened = await invoke("open_native_campaign_battle", { seed });
+  playNativeBattleAudio(invoke);
   inputSequence = 0;
   inputQueue = Promise.resolve();
   browserInputActive = Boolean(opened?.browserInput);

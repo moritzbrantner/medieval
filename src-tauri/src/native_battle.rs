@@ -13,7 +13,7 @@ use medieval_core::{
     TACTICAL_TICKS_PER_SECOND, TacticalBattle, TacticalBattleResult, TacticalBattleSeed,
     TacticalBattleState, TacticalUnit,
 };
-use medieval_renderer::{BattleRenderSnapshot, GpuBattleRenderer};
+use medieval_renderer::{AudioBudget, BattleAudioFrame, BattleRenderSnapshot, GpuBattleRenderer};
 use serde::Serialize;
 use tauri::{Manager, State, WebviewWindow, Window, WindowEvent};
 
@@ -529,6 +529,27 @@ pub fn native_campaign_battle_status(
         running: state.running.load(Ordering::Acquire),
         result,
     })
+}
+
+/// Presentation-only battlefield audio of the open battle window, played by
+/// the main webview; `None` once no battle is running. Reading it never
+/// changes the battle.
+#[tauri::command]
+pub fn native_battle_audio_frame(
+    state: State<'_, NativeBattleState>,
+) -> Result<Option<BattleAudioFrame>, String> {
+    if !state.running.load(Ordering::Acquire) {
+        return Ok(None);
+    }
+    let session = state
+        .session
+        .lock()
+        .map_err(|_| "native tactical session lock was poisoned".to_owned())?;
+    Ok(Some(BattleAudioFrame::project(
+        &session.snapshot(),
+        true,
+        AudioBudget::DEFAULT,
+    )))
 }
 
 #[tauri::command]
