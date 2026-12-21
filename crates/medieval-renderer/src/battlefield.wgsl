@@ -15,13 +15,25 @@ var<uniform> camera: CameraUniform;
 @group(0) @binding(1)
 var<uniform> character_palette: CharacterPalette;
 
-// Locomotion × phase × joint rigid skin transforms: (rotation quat, translation).
+// Animation state × phase × joint rigid skin transforms: (rotation quat,
+// translation). WebGL2 caps a uniform block at 16 KiB, so the palette spans
+// two blocks: locomotion clips, then combat and reaction clips.
 struct PosePalette {
     entries: array<vec4<f32>, 960>,
 };
 
 @group(1) @binding(0)
 var<uniform> pose_palette: PosePalette;
+
+@group(1) @binding(1)
+var<uniform> action_pose_palette: PosePalette;
+
+fn pose_entry(index: u32) -> vec4<f32> {
+    if index < 960u {
+        return pose_palette.entries[index];
+    }
+    return action_pose_palette.entries[index - 960u];
+}
 
 struct VertexInput {
     @builtin(vertex_index) vertex_index: u32,
@@ -180,8 +192,8 @@ fn vs_character(input: CharacterVertexInput) -> CharacterVertexOutput {
         bind_position.y += input.axis_y_right_lift.w * input.skin.y;
     }
     let entry = (u32(input.axis_z_pose.w + 0.5) * 6u + joint) * 2u;
-    let rotation = pose_palette.entries[entry];
-    let posed = quat_rotate(rotation, bind_position) + pose_palette.entries[entry + 1u].xyz;
+    let rotation = pose_entry(entry);
+    let posed = quat_rotate(rotation, bind_position) + pose_entry(entry + 1u).xyz;
     let posed_normal = quat_rotate(rotation, input.normal_padding.xyz);
     let body = mat3x3<f32>(
         input.axis_x_left_lift.xyz,

@@ -22,7 +22,7 @@ use three_d_animation::{
 };
 use three_d_core::Vec3;
 
-use crate::{RenderUnitInstance, terrain::terrain_height_mm};
+use crate::{RenderSoldierEvent, RenderUnitInstance, terrain::terrain_height_mm};
 
 pub(crate) const JOINT_PELVIS: usize = 0;
 pub(crate) const JOINT_TORSO: usize = 1;
@@ -40,10 +40,14 @@ const JOINT_PARENTS: [Option<usize>; JOINT_COUNT] = [
     Some(JOINT_TORSO),
 ];
 
-/// Sampled phases per locomotion cycle in the GPU pose palette.
+/// Sampled phases per animation clip in the GPU pose palette.
 pub(crate) const POSE_PHASES: usize = 16;
-/// Two `vec4` (rotation quaternion, translation) per joint pose.
-pub(crate) const POSE_PALETTE_VEC4S: usize = Locomotion::ALL.len() * POSE_PHASES * JOINT_COUNT * 2;
+/// `vec4` entries in one pose palette uniform block. WebGL2 guarantees only
+/// 16 KiB per uniform block, so the palette spans [`POSE_PALETTE_BLOCKS`]
+/// blocks of five clips each.
+pub(crate) const POSE_PALETTE_VEC4S: usize = 5 * POSE_PHASES * JOINT_COUNT * 2;
+pub(crate) const POSE_PALETTE_BLOCKS: usize =
+    (AnimationState::ALL.len() * POSE_PHASES * JOINT_COUNT * 2).div_ceil(POSE_PALETTE_VEC4S);
 
 /// Gait thresholds and cycle lengths. Presentation tuning only.
 const RUN_SPEED_MM_PER_TICK: u32 = 150;
@@ -51,6 +55,17 @@ const WALK_STRIDE_MM: f32 = 1_400.0;
 const RUN_STRIDE_MM: f32 = 2_000.0;
 const IDLE_CYCLE_TICKS: f32 = 60.0;
 const TURN_CYCLE_TICKS: f32 = 12.0;
+/// Combat stance cycle lengths (20 ticks per second).
+const READY_CYCLE_TICKS: f32 = 50.0;
+const ATTACK_CYCLE_TICKS: f32 = 24.0;
+const DEFEND_CYCLE_TICKS: f32 = 40.0;
+/// One-shot reaction lengths: a hit flinch, the fall, and how long a fallen
+/// soldier stays visible after the core reported the death.
+pub(crate) const HIT_TICKS: u64 = 10;
+pub(crate) const DEATH_TICKS: u64 = 24;
+pub(crate) const FALLEN_VISIBLE_TICKS: u64 = 200;
+/// Share of the death clip spent falling; the rest holds the lying pose.
+const DEATH_FALL_SHARE: f32 = 0.8;
 /// Moving units whose facing points this far from their destination bearing
 /// are wheeling onto a new heading.
 const TURN_MIN_ANGLE_COS: f32 = 0.5;
@@ -63,17 +78,36 @@ const SLOPE_SAMPLE_MM: f32 = 600.0;
 const SLOPE_ALIGNMENT: f32 = 0.5;
 const MAX_SLOPE_TILT_RADIANS: f32 = 10.0 * std::f32::consts::PI / 180.0;
 
+/// Every presentation animation clip. Locomotion clips loop on the march
+/// cadence; combat stances loop on their own cycle; `Hit` and `Death` are
+/// one-shot reactions to core-owned soldier events.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Locomotion {
+pub(crate) enum AnimationState {
     Idle,
     Walk,
     Run,
     Turn,
     Routed,
+    Ready,
+    Attack,
+    Defend,
+    Hit,
+    Death,
 }
 
-impl Locomotion {
-    pub(crate) const ALL: [Self; 5] = [Self::Idle, Self::Walk, Self::Run, Self::Turn, Self::Routed];
+impl AnimationState {
+    pub(crate) const ALL: [Self; 10] = [
+        Self::Idle,
+        Self::Walk,
+        Self::Run,
+        Self::Turn,
+        Self::Routed,
+        Self::Ready,
+        Self::Attack,
+        Self::Defend,
+        Self::Hit,
+        Self::Death,
+    ];
 
     const fn index(self) -> usize {
         match self {
@@ -82,11 +116,16 @@ impl Locomotion {
             Self::Run => 2,
             Self::Turn => 3,
             Self::Routed => 4,
+            Self::Ready => 5,
+            Self::Attack => 6,
+            Self::Defend => 7,
+            Self::Hit => 8,
+            Self::Death => 9,
         }
     }
 
-    const fn curves(self) -> GaitCurves {
-        match self {
+    const fn gait(self) -> Option<GaitCurves> {
+        Some(match self {
             Self::Idle => GaitCurves {
                 leg_swing: 0.0,
                 arm_swing: 0.03,
@@ -127,6 +166,81 @@ impl Locomotion {
                 torso_twist: 0.0,
                 arms_raised: 0.9,
             },
+            _ => return None,
+        })
+    }
+
+    /// Joint angles at clip time `t` in `[0, 1)`. Negative arm pitch raises
+    /// an arm forward; positive torso pitch leans forward.
+    fn pose(self, t: f32) -> PoseAngles {
+        let angle = t * TAU;
+        if let Some(curves) = self.gait() {
+            return PoseAngles {
+                torso_pitch: curves.torso_lean + curves.torso_sway * (2.0 * angle).cos(),
+                torso_yaw: curves.torso_twist * angle.sin(),
+                legs: [
+                    curves.leg_swing * angle.sin(),
+                    -curves.leg_swing * angle.sin(),
+                ],
+                arms: [
+                    -curves.arms_raised - curves.arm_swing * angle.sin(),
+                    -curves.arms_raised + curves.arm_swing * angle.sin(),
+                ],
+                ..PoseAngles::REST
+            };
+        }
+        match self {
+            // Weapon and shield up, staggered feet, slow breathing sway.
+            Self::Ready => PoseAngles {
+                torso_pitch: 0.08 + 0.02 * angle.cos(),
+                legs: [0.12, -0.12],
+                arms: [-0.55, -0.75 - 0.05 * angle.sin()],
+                ..PoseAngles::REST
+            },
+            // Wind up, thrust or swing forward from the shoulder, recover.
+            Self::Attack => {
+                let strike = 0.5 - 0.5 * angle.cos();
+                PoseAngles {
+                    torso_pitch: 0.08 + 0.15 * strike,
+                    torso_yaw: 0.25 * strike - 0.1,
+                    legs: [0.1 + 0.15 * strike, -0.15],
+                    arms: [-0.7, -0.4 - 1.0 * strike],
+                    ..PoseAngles::REST
+                }
+            }
+            // Braced behind a raised shield.
+            Self::Defend => PoseAngles {
+                torso_pitch: 0.15 + 0.03 * angle.sin(),
+                torso_yaw: -0.1,
+                legs: [0.25, -0.2],
+                arms: [-1.25 + 0.05 * angle.sin(), -0.5],
+                ..PoseAngles::REST
+            },
+            // Knocked back, then recovering.
+            Self::Hit => {
+                let recoil = (t * std::f32::consts::PI).sin();
+                PoseAngles {
+                    torso_pitch: -0.35 * recoil,
+                    torso_yaw: 0.15 * recoil,
+                    legs: [0.12 * recoil, -0.12 * recoil],
+                    arms: [-0.3 - 0.4 * recoil, -0.3 - 0.5 * recoil],
+                    ..PoseAngles::REST
+                }
+            }
+            // Fall backwards onto the ground and stay there.
+            Self::Death => {
+                let x = (t / DEATH_FALL_SHARE).min(1.0);
+                let fall = x * x * (3.0 - 2.0 * x);
+                PoseAngles {
+                    pelvis_pitch: -1.45 * fall,
+                    pelvis_sink: 0.72 * fall,
+                    torso_pitch: -0.1 * fall,
+                    legs: [0.1 * fall, -0.05 * fall],
+                    arms: [-0.2 * fall, -0.3 * fall],
+                    ..PoseAngles::REST
+                }
+            }
+            _ => unreachable!("locomotion clips use gait curves"),
         }
     }
 }
@@ -140,6 +254,31 @@ struct GaitCurves {
     torso_sway: f32,
     torso_twist: f32,
     arms_raised: f32,
+}
+
+/// Joint rotations of one clip sample, in radians.
+#[derive(Clone, Copy)]
+struct PoseAngles {
+    /// Whole-body pitch about the hip.
+    pelvis_pitch: f32,
+    /// Hip lowered by this share of the leg length, on top of the drop that
+    /// keeps the planted sole on the ground.
+    pelvis_sink: f32,
+    torso_pitch: f32,
+    torso_yaw: f32,
+    legs: [f32; 2],
+    arms: [f32; 2],
+}
+
+impl PoseAngles {
+    const REST: Self = Self {
+        pelvis_pitch: 0.0,
+        pelvis_sink: 0.0,
+        torso_pitch: 0.0,
+        torso_yaw: 0.0,
+        legs: [0.0; 2],
+        arms: [0.0; 2],
+    };
 }
 
 /// Rigid-part humanoid rig built from the packaged mesh part groups.
@@ -238,39 +377,44 @@ impl SoldierRig {
         )
     }
 
-    /// One looping clip per gait, authored as `three-d-animation` keyframe tracks.
-    pub(crate) fn locomotion_clip(&self, locomotion: Locomotion) -> AnimationClip {
-        // One key per palette phase, so palette samples land exactly on keys.
+    /// One clip per animation state, authored as `three-d-animation`
+    /// keyframe tracks with one key per palette phase.
+    pub(crate) fn animation_clip(&self, state: AnimationState) -> AnimationClip {
         const KEYS: usize = POSE_PHASES;
-        let curves = locomotion.curves();
-        let keys = |value: &dyn Fn(f32) -> Quat| {
-            let frames = (0..=KEYS)
-                .map(|key| {
-                    let time = key as f32 / KEYS as f32;
-                    Keyframe {
-                        time,
-                        value: value(time * TAU),
-                    }
-                })
-                .collect();
-            KeyframeTrack::new(frames, Interpolation::Linear).expect("ordered gait keyframes")
+        let poses: Vec<(f32, PoseAngles)> = (0..=KEYS)
+            .map(|key| {
+                let time = key as f32 / KEYS as f32;
+                (time, state.pose(time))
+            })
+            .collect();
+        let rotation = |node, value: &dyn Fn(&PoseAngles) -> Quat| AnimationTrack::Rotation {
+            node,
+            track: KeyframeTrack::new(
+                poses
+                    .iter()
+                    .map(|(time, pose)| Keyframe {
+                        time: *time,
+                        value: value(pose),
+                    })
+                    .collect(),
+                Interpolation::Linear,
+            )
+            .expect("ordered pose keyframes"),
         };
         let pitch = |radians: f32| Quat::from_euler_xyz(radians, 0.0, 0.0);
-        let rotation = |node, value: &dyn Fn(f32) -> Quat| AnimationTrack::Rotation {
-            node,
-            track: keys(value),
-        };
         let leg_length = self.leg_length_mm;
         let hip = self.bind_local(JOINT_PELVIS);
         // A rigid leg swung by `angle` raises its sole by L(1 - cos angle);
-        // dropping the pelvis by that amount keeps both soles on the ground.
-        let pelvis_frames = (0..=KEYS)
-            .map(|key| {
-                let time = key as f32 / KEYS as f32;
-                let swing = curves.leg_swing * (time * TAU).sin();
+        // dropping the pelvis by the smaller swing keeps that sole planted
+        // and never pushes the other one into the ground.
+        let pelvis_frames = poses
+            .iter()
+            .map(|(time, pose)| {
+                let planted = pose.legs[0].abs().min(pose.legs[1].abs());
+                let drop = leg_length * (1.0 - planted.cos() + pose.pelvis_sink);
                 Keyframe {
-                    time,
-                    value: Vec3::new(hip.x, hip.y - leg_length * (1.0 - swing.cos()), hip.z),
+                    time: *time,
+                    value: Vec3::new(hip.x, hip.y - drop, hip.z),
                 }
             })
             .collect();
@@ -280,28 +424,17 @@ impl SoldierRig {
                 track: KeyframeTrack::new(pelvis_frames, Interpolation::Linear)
                     .expect("ordered pelvis keyframes"),
             },
-            rotation(JOINT_TORSO, &|angle| {
-                Quat::from_euler_xyz(
-                    curves.torso_lean + curves.torso_sway * (2.0 * angle).cos(),
-                    curves.torso_twist * angle.sin(),
-                    0.0,
-                )
+            rotation(JOINT_PELVIS, &|pose| pitch(pose.pelvis_pitch)),
+            rotation(JOINT_TORSO, &|pose| {
+                Quat::from_euler_xyz(pose.torso_pitch, pose.torso_yaw, 0.0)
             }),
-            rotation(JOINT_LEFT_LEG, &|angle| {
-                pitch(curves.leg_swing * angle.sin())
-            }),
-            rotation(JOINT_RIGHT_LEG, &|angle| {
-                pitch(-curves.leg_swing * angle.sin())
-            }),
-            rotation(JOINT_LEFT_ARM, &|angle| {
-                pitch(-curves.arms_raised - curves.arm_swing * angle.sin())
-            }),
-            rotation(JOINT_RIGHT_ARM, &|angle| {
-                pitch(-curves.arms_raised + curves.arm_swing * angle.sin())
-            }),
+            rotation(JOINT_LEFT_LEG, &|pose| pitch(pose.legs[0])),
+            rotation(JOINT_RIGHT_LEG, &|pose| pitch(pose.legs[1])),
+            rotation(JOINT_LEFT_ARM, &|pose| pitch(pose.arms[0])),
+            rotation(JOINT_RIGHT_ARM, &|pose| pitch(pose.arms[1])),
         ];
-        AnimationClip::new(format!("{locomotion:?}"), tracks)
-            .expect("gait clip has tracks")
+        AnimationClip::new(format!("{state:?}"), tracks)
+            .expect("animation clip has tracks")
             .with_loop_mode(LoopMode::Repeat)
     }
 
@@ -331,17 +464,22 @@ impl SoldierRig {
         std::array::from_fn(|joint| RigidPose::from_matrix(skin[joint]))
     }
 
-    /// The fixed GPU pose palette: locomotion × phase × joint.
-    pub(crate) fn pose_palette(&self) -> PosePaletteUniform {
-        let mut entries = [[0.0; 4]; POSE_PALETTE_VEC4S];
-        for locomotion in Locomotion::ALL {
-            let clip = self.locomotion_clip(locomotion);
+    /// The fixed GPU pose palette: state × phase × joint, split into
+    /// WebGL2-sized uniform blocks.
+    pub(crate) fn pose_palette(&self) -> [PosePaletteUniform; POSE_PALETTE_BLOCKS] {
+        let mut blocks = [PosePaletteUniform {
+            entries: [[0.0; 4]; POSE_PALETTE_VEC4S],
+        }; POSE_PALETTE_BLOCKS];
+        for state in AnimationState::ALL {
+            let clip = self.animation_clip(state);
             for phase in 0..POSE_PHASES {
                 let skin = self.sample_skin(&clip, phase as f32 / POSE_PHASES as f32);
                 for (joint, rigid) in skin.iter().enumerate() {
-                    let index = (pose_index(locomotion, phase) as usize * JOINT_COUNT + joint) * 2;
-                    entries[index] = rigid.rotation;
-                    entries[index + 1] = [
+                    let index = (pose_index(state, phase) as usize * JOINT_COUNT + joint) * 2;
+                    let block = &mut blocks[index / POSE_PALETTE_VEC4S].entries;
+                    let index = index % POSE_PALETTE_VEC4S;
+                    block[index] = rigid.rotation;
+                    block[index + 1] = [
                         rigid.translation[0],
                         rigid.translation[1],
                         rigid.translation[2],
@@ -350,7 +488,7 @@ impl SoldierRig {
                 }
             }
         }
-        PosePaletteUniform { entries }
+        blocks
     }
 }
 
@@ -452,14 +590,14 @@ fn normalize(v: [f32; 3]) -> [f32; 3] {
     scale(v, 1.0 / length)
 }
 
-pub(crate) const fn pose_index(locomotion: Locomotion, phase: usize) -> u32 {
-    (locomotion.index() * POSE_PHASES + phase) as u32
+pub(crate) const fn pose_index(state: AnimationState, phase: usize) -> u32 {
+    (state.index() * POSE_PHASES + phase) as u32
 }
 
 /// Gait and body heading of a unit, derived only from its captured snapshot.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct UnitGait {
-    pub(crate) locomotion: Locomotion,
+    pub(crate) locomotion: AnimationState,
     /// Unit ground-plane heading `[x, y]` in battle space.
     pub(crate) heading: [f32; 2],
 }
@@ -474,7 +612,19 @@ fn bearing(from: BattlePoint, to: BattlePoint) -> Option<[f32; 2]> {
     Facing::toward(from, to).map(facing_vector)
 }
 
-pub(crate) fn unit_gait(unit: &RenderUnitInstance) -> UnitGait {
+/// Where an engaged unit is still closing on its core engagement target: core
+/// moves it toward the target until the target is within its attack range.
+pub(crate) fn engagement_approach(
+    unit: &RenderUnitInstance,
+    target: &RenderUnitInstance,
+) -> Option<BattlePoint> {
+    let dx = f64::from(target.position.x_mm) - f64::from(unit.position.x_mm);
+    let dy = f64::from(target.position.y_mm) - f64::from(unit.position.y_mm);
+    (dx.hypot(dy) > f64::from(unit.attack_range_mm)).then_some(target.position)
+}
+
+/// Gait toward the core destination or, failing that, the engagement approach.
+pub(crate) fn unit_gait(unit: &RenderUnitInstance, approach: Option<BattlePoint>) -> UnitGait {
     let side_heading = match unit.side {
         BattleSide::Attacker => [1.0, 0.0],
         BattleSide::Defender => [-1.0, 0.0],
@@ -482,17 +632,18 @@ pub(crate) fn unit_gait(unit: &RenderUnitInstance) -> UnitGait {
     let facing = unit.facing.map(facing_vector);
     let travel = unit
         .destination
+        .or(approach)
         .and_then(|destination| bearing(unit.position, destination));
     if unit.routed {
         let away = facing.unwrap_or(side_heading);
         return UnitGait {
-            locomotion: Locomotion::Routed,
+            locomotion: AnimationState::Routed,
             heading: travel.unwrap_or([-away[0], -away[1]]),
         };
     }
     let Some(travel) = travel else {
         return UnitGait {
-            locomotion: Locomotion::Idle,
+            locomotion: AnimationState::Idle,
             heading: facing.unwrap_or(side_heading),
         };
     };
@@ -502,15 +653,15 @@ pub(crate) fn unit_gait(unit: &RenderUnitInstance) -> UnitGait {
     );
     let locomotion = match facing {
         Some(facing) if facing[0] * travel[0] + facing[1] * travel[1] < TURN_MIN_ANGLE_COS => {
-            Locomotion::Turn
+            AnimationState::Turn
         }
-        _ if charging || unit.speed_mm_per_tick >= RUN_SPEED_MM_PER_TICK => Locomotion::Run,
-        _ => Locomotion::Walk,
+        _ if charging || unit.speed_mm_per_tick >= RUN_SPEED_MM_PER_TICK => AnimationState::Run,
+        _ => AnimationState::Walk,
     };
     // Core turns facing toward the next path step while marching, so facing is
     // the better heading for a moving unit that has one.
     let heading = match (locomotion, facing) {
-        (Locomotion::Turn, _) | (_, None) => travel,
+        (AnimationState::Turn, _) | (_, None) => travel,
         (_, Some(facing)) => facing,
     };
     UnitGait {
@@ -529,23 +680,137 @@ fn soldier_hash01(unit_id: &str, soldier: usize) -> f32 {
     (hash >> 8) as f32 / (1_u32 << 24) as f32
 }
 
-/// Cycle phase in `[0, 1)` for one soldier at a core tick.
+/// Cycle phase in `[0, 1)` for one soldier of a looping clip at a core tick.
+/// One-shot clips are timed from their core event instead.
 pub(crate) fn soldier_phase(
     unit: &RenderUnitInstance,
-    locomotion: Locomotion,
+    state: AnimationState,
     tick: u64,
     soldier: usize,
 ) -> f32 {
     let ticks = (tick % 1_000_000) as f32;
     let speed = unit.speed_mm_per_tick.max(1) as f32;
-    let (cycles, jitter) = match locomotion {
-        Locomotion::Idle => (ticks / IDLE_CYCLE_TICKS, 1.0),
-        Locomotion::Turn => (ticks / TURN_CYCLE_TICKS, 1.0),
-        Locomotion::Walk => (ticks * speed / WALK_STRIDE_MM, MARCH_PHASE_JITTER),
-        Locomotion::Run => (ticks * speed / RUN_STRIDE_MM, MARCH_PHASE_JITTER),
-        Locomotion::Routed => (ticks * speed / RUN_STRIDE_MM, 1.0),
+    let (cycles, jitter) = match state {
+        AnimationState::Idle => (ticks / IDLE_CYCLE_TICKS, 1.0),
+        AnimationState::Turn => (ticks / TURN_CYCLE_TICKS, 1.0),
+        AnimationState::Walk => (ticks * speed / WALK_STRIDE_MM, MARCH_PHASE_JITTER),
+        AnimationState::Run => (ticks * speed / RUN_STRIDE_MM, MARCH_PHASE_JITTER),
+        AnimationState::Routed => (ticks * speed / RUN_STRIDE_MM, 1.0),
+        AnimationState::Ready => (ticks / READY_CYCLE_TICKS, 1.0),
+        AnimationState::Attack => (ticks / ATTACK_CYCLE_TICKS, 1.0),
+        AnimationState::Defend => (ticks / DEFEND_CYCLE_TICKS, 1.0),
+        AnimationState::Hit | AnimationState::Death => (0.0, 0.0),
     };
     (cycles + jitter * soldier_hash01(&unit.unit_id, soldier)).fract()
+}
+
+/// A unit's part in a melee or missile exchange, from core engagement state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CombatStance {
+    None,
+    /// The unit holds a core engagement target.
+    Attacking,
+    /// Without a target of its own, the unit is the target of an enemy.
+    Defending,
+}
+
+pub(crate) fn combat_stance(unit: &RenderUnitInstance, targeted_by_enemy: bool) -> CombatStance {
+    if unit.engagement_target.is_some() {
+        CombatStance::Attacking
+    } else if targeted_by_enemy {
+        CombatStance::Defending
+    } else {
+        CombatStance::None
+    }
+}
+
+/// Per-unit animation inputs, computed once per snapshot.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct UnitAnimation {
+    pub(crate) gait: UnitGait,
+    pub(crate) stance: CombatStance,
+}
+
+pub(crate) fn unit_animation(
+    unit: &RenderUnitInstance,
+    stance: CombatStance,
+    approach: Option<BattlePoint>,
+) -> UnitAnimation {
+    UnitAnimation {
+        gait: unit_gait(unit, approach),
+        stance,
+    }
+}
+
+/// Clip and phase for one living soldier at a core tick. This is a pure
+/// function of the snapshot, so replay, seeking and rapid state changes land
+/// on the same bounded pose and never accumulate transition state.
+///
+/// Precedence: a core-reported hit, then locomotion (including rout), then
+/// the unit's combat stance. Animation never decides whether a hit happens.
+pub(crate) fn soldier_animation(
+    unit: &RenderUnitInstance,
+    animation: UnitAnimation,
+    tick: u64,
+    soldier: usize,
+) -> (AnimationState, f32) {
+    let hit = unit
+        .soldier_events
+        .iter()
+        .filter_map(|event| match *event {
+            RenderSoldierEvent::Hit {
+                tick: hit_tick,
+                soldier: struck,
+            } if usize::from(struck) == soldier
+                && hit_tick <= tick
+                && tick - hit_tick < HIT_TICKS =>
+            {
+                Some(hit_tick)
+            }
+            _ => None,
+        })
+        .max();
+    if let Some(hit_tick) = hit {
+        return (
+            AnimationState::Hit,
+            (tick - hit_tick) as f32 / HIT_TICKS as f32,
+        );
+    }
+    let state = match (animation.gait.locomotion, animation.stance) {
+        (AnimationState::Idle, CombatStance::Attacking | CombatStance::Defending) => {
+            // The core frontage slots fight; the ranks behind them wait ready.
+            let front = soldier < usize::from(unit.frontage_slots);
+            match (front, animation.stance) {
+                (false, _) => AnimationState::Ready,
+                (true, CombatStance::Attacking) => AnimationState::Attack,
+                (true, _) => AnimationState::Defend,
+            }
+        }
+        (locomotion, _) => locomotion,
+    };
+    (state, soldier_phase(unit, state, tick, soldier))
+}
+
+/// Fallen soldiers still visible at `tick`: world center and death-clip
+/// phase. They come only from core-reported deaths and are drawn apart from
+/// the living formation slots, so the dead never rejoin formation presentation.
+pub(crate) fn fallen_soldiers(
+    unit: &RenderUnitInstance,
+    tick: u64,
+) -> impl Iterator<Item = ([f32; 3], f32)> + '_ {
+    unit.soldier_events
+        .iter()
+        .filter_map(move |event| match *event {
+            RenderSoldierEvent::Death {
+                tick: death_tick,
+                center_mm,
+            } if death_tick <= tick && tick - death_tick < FALLEN_VISIBLE_TICKS => {
+                let last_phase = (POSE_PHASES - 1) as f32 / POSE_PHASES as f32;
+                let fall = (tick - death_tick) as f32 / DEATH_TICKS as f32;
+                Some((center_mm, fall.min(last_phase)))
+            }
+            _ => None,
+        })
 }
 
 /// Per-soldier presentation transform handed to the GPU.
@@ -566,7 +831,8 @@ pub(crate) fn present_soldier(
     terrain: TacticalTerrain,
     battlefield: FlatBattlefield,
     rig: &SoldierRig,
-    gait: UnitGait,
+    heading: [f32; 2],
+    state: AnimationState,
     center: [f32; 3],
     phase: f32,
 ) -> SoldierPresentation {
@@ -580,8 +846,8 @@ pub(crate) fn present_soldier(
             ),
         ) as f32
     };
-    let front = [gait.heading[0], 0.0, gait.heading[1]];
-    let right = [gait.heading[1], 0.0, -gait.heading[0]];
+    let front = [heading[0], 0.0, heading[1]];
+    let right = [heading[1], 0.0, -heading[0]];
     // Slope alignment: lean the body part of the way toward the local terrain
     // normal sampled around the soldier, bounded to a small tilt.
     let [x, _, z] = center;
@@ -616,7 +882,7 @@ pub(crate) fn present_soldier(
         origin: [x, base, z],
         axes: [axis_x, up, axis_z],
         foot_lift_mm,
-        pose_index: pose_index(gait.locomotion, phase_bucket),
+        pose_index: pose_index(state, phase_bucket),
     }
 }
 
@@ -703,7 +969,7 @@ mod tests {
     #[test]
     fn idle_bind_phase_is_the_rest_pose() {
         let rig = rig();
-        let clip = rig.locomotion_clip(Locomotion::Idle);
+        let clip = rig.animation_clip(AnimationState::Idle);
         let skin = rig.sample_skin(&clip, 0.25);
         // Legs and pelvis do not move while idle.
         for joint in [JOINT_PELVIS, JOINT_LEFT_LEG, JOINT_RIGHT_LEG] {
@@ -722,10 +988,13 @@ mod tests {
     }
 
     #[test]
-    fn gait_cycles_keep_the_soles_on_the_ground() {
+    fn standing_clips_keep_the_soles_on_the_ground() {
         let rig = rig();
-        for locomotion in Locomotion::ALL {
-            let clip = rig.locomotion_clip(locomotion);
+        for locomotion in AnimationState::ALL {
+            if locomotion == AnimationState::Death {
+                continue;
+            }
+            let clip = rig.animation_clip(locomotion);
             let mut swung = 0.0_f32;
             for phase in 0..POSE_PHASES {
                 let skin = rig.sample_skin(&clip, phase as f32 / POSE_PHASES as f32);
@@ -742,24 +1011,87 @@ mod tests {
                 swung = swung.max((soles[0][2] - soles[1][2]).abs());
             }
             match locomotion {
-                Locomotion::Idle => assert!(swung < 1.0),
-                Locomotion::Turn => assert!(swung > 100.0),
-                _ => assert!(swung > 500.0, "{locomotion:?} stride {swung}"),
+                AnimationState::Idle => assert!(swung < 1.0),
+                AnimationState::Turn => assert!(swung > 100.0),
+                AnimationState::Walk | AnimationState::Run | AnimationState::Routed => {
+                    assert!(swung > 500.0, "{locomotion:?} stride {swung}");
+                }
+                // Combat stances and reactions keep a staggered footing.
+                _ => assert!(swung < 400.0, "{locomotion:?} stance {swung}"),
             }
         }
     }
 
     #[test]
-    fn pose_palette_fits_a_webgl2_uniform_block() {
+    fn combat_clips_raise_weapons_and_shields() {
+        let rig = rig();
+        let hand_height = |state, phase: usize, joint: usize, arm: usize| {
+            let clip = rig.animation_clip(state);
+            let skin = rig.sample_skin(&clip, phase as f32 / POSE_PHASES as f32);
+            // Arm tip: the shoulder pivot dropped by the leg length.
+            let shoulder = rig.pivots[JOINT_LEFT_ARM + arm];
+            skin[joint].apply([shoulder[0], shoulder[1] - rig.leg_length_mm(), shoulder[2]])
+        };
+        let idle_hand = hand_height(AnimationState::Idle, 0, JOINT_RIGHT_ARM, 1);
+        // The attack swings the weapon hand forward and up mid-cycle.
+        let strike = hand_height(AnimationState::Attack, POSE_PHASES / 2, JOINT_RIGHT_ARM, 1);
+        let wind_up = hand_height(AnimationState::Attack, 0, JOINT_RIGHT_ARM, 1);
+        assert!(strike[2] > wind_up[2] + 200.0, "{strike:?} vs {wind_up:?}");
+        assert!(strike[1] > idle_hand[1] + 300.0);
+        // Defending soldiers hold the shield hand high in front.
+        let shield = hand_height(AnimationState::Defend, 0, JOINT_LEFT_ARM, 0);
+        let idle_shield = hand_height(AnimationState::Idle, 0, JOINT_LEFT_ARM, 0);
+        assert!(shield[1] > idle_shield[1] + 300.0 && shield[2] > 300.0);
+        // A hit knocks the torso back mid-reaction and recovers at its end.
+        let torso_top = |phase: usize| {
+            let clip = rig.animation_clip(AnimationState::Hit);
+            let skin = rig.sample_skin(&clip, phase as f32 / POSE_PHASES as f32);
+            skin[JOINT_TORSO].apply([0.0, rig.leg_length_mm() * 2.0, 0.0])
+        };
+        assert!(torso_top(POSE_PHASES / 2)[2] < torso_top(0)[2] - 100.0);
+    }
+
+    #[test]
+    fn death_clip_falls_and_holds_the_body_on_the_ground() {
+        let rig = rig();
+        let clip = rig.animation_clip(AnimationState::Death);
+        let hip_height = |phase: usize| {
+            let skin = rig.sample_skin(&clip, phase as f32 / POSE_PHASES as f32);
+            skin[JOINT_PELVIS].apply(rig.pivots[JOINT_PELVIS])[1]
+        };
+        assert!((hip_height(0) - rig.leg_length_mm()).abs() < 1.0);
+        let lying = rig.sample_skin(&clip, (POSE_PHASES - 1) as f32 / POSE_PHASES as f32);
+        let head = lying[JOINT_TORSO].apply([0.0, rig.leg_length_mm() * 2.0, 0.0]);
+        let soles = [
+            lying[JOINT_LEFT_LEG].apply(rig.feet[0]),
+            lying[JOINT_RIGHT_LEG].apply(rig.feet[1]),
+        ];
+        assert!(hip_height(POSE_PHASES - 1) < 250.0);
+        // Lying on the back: head behind, feet in front, nothing under ground.
+        assert!(head[1] < 300.0 && head[2] < -500.0, "{head:?}");
+        for sole in soles {
+            assert!(
+                sole[1] > -1.0 && sole[1] < 300.0 && sole[2] > 400.0,
+                "{sole:?}"
+            );
+        }
+        // The fall is monotonic and the last phases hold the lying pose.
+        let heights: Vec<f32> = (0..POSE_PHASES).map(hip_height).collect();
+        assert!(heights.windows(2).all(|pair| pair[1] <= pair[0] + 1e-3));
+        assert!((heights[POSE_PHASES - 1] - heights[POSE_PHASES - 2]).abs() < 1e-3);
+    }
+
+    #[test]
+    fn pose_palette_blocks_fit_webgl2_uniform_blocks() {
         assert!(std::mem::size_of::<PosePaletteUniform>() <= 16_384);
         let palette = rig().pose_palette();
-        assert!(
-            palette
+        assert!(palette.iter().all(|block| {
+            block
                 .entries
                 .iter()
                 .flatten()
                 .all(|value| value.is_finite())
-        );
+        }));
     }
 
     #[test]
@@ -770,8 +1102,8 @@ mod tests {
         )
         .start();
         let idle = unit(&battle);
-        assert_eq!(unit_gait(&idle).locomotion, Locomotion::Idle);
-        assert_eq!(unit_gait(&idle).heading, [1.0, 0.0]);
+        assert_eq!(unit_gait(&idle, None).locomotion, AnimationState::Idle);
+        assert_eq!(unit_gait(&idle, None).heading, [1.0, 0.0]);
 
         battle
             .issue_move_order(MovementOrder {
@@ -780,22 +1112,22 @@ mod tests {
             })
             .unwrap();
         let ordered = unit(&battle);
-        assert_eq!(unit_gait(&ordered).locomotion, Locomotion::Walk);
-        assert_eq!(unit_gait(&ordered).heading, [1.0, 0.0]);
+        assert_eq!(unit_gait(&ordered, None).locomotion, AnimationState::Walk);
+        assert_eq!(unit_gait(&ordered, None).heading, [1.0, 0.0]);
 
         let mut fast = ordered.clone();
         fast.speed_mm_per_tick = 175;
-        assert_eq!(unit_gait(&fast).locomotion, Locomotion::Run);
+        assert_eq!(unit_gait(&fast, None).locomotion, AnimationState::Run);
 
         let mut wheeling = ordered.clone();
         wheeling.facing = Facing::new(-1, 0);
-        assert_eq!(unit_gait(&wheeling).locomotion, Locomotion::Turn);
-        assert_eq!(unit_gait(&wheeling).heading, [1.0, 0.0]);
+        assert_eq!(unit_gait(&wheeling, None).locomotion, AnimationState::Turn);
+        assert_eq!(unit_gait(&wheeling, None).heading, [1.0, 0.0]);
 
         let mut routed = idle.clone();
         routed.routed = true;
-        assert_eq!(unit_gait(&routed).locomotion, Locomotion::Routed);
-        assert_eq!(unit_gait(&routed).heading, [-1.0, 0.0]);
+        assert_eq!(unit_gait(&routed, None).locomotion, AnimationState::Routed);
+        assert_eq!(unit_gait(&routed, None).heading, [-1.0, 0.0]);
     }
 
     #[test]
@@ -820,14 +1152,15 @@ mod tests {
             .iter()
             .find(|unit| unit.unit_id == "spears")
             .unwrap();
-        let gait = unit_gait(unit);
+        let gait = unit_gait(unit, None);
         for (index, center) in unit.soldier_centers_mm.iter().enumerate() {
             let phase = soldier_phase(unit, gait.locomotion, snapshot.tick, index);
             let presentation = present_soldier(
                 snapshot.terrain,
                 snapshot.battlefield,
                 &rig,
-                gait,
+                gait.heading,
+                gait.locomotion,
                 *center,
                 phase,
             );
@@ -852,12 +1185,12 @@ mod tests {
         );
         let unit = unit(&battle);
         let phases: Vec<f32> = (0..10)
-            .map(|index| soldier_phase(&unit, Locomotion::Idle, 7, index))
+            .map(|index| soldier_phase(&unit, AnimationState::Idle, 7, index))
             .collect();
         assert_eq!(
             phases,
             (0..10)
-                .map(|index| soldier_phase(&unit, Locomotion::Idle, 7, index))
+                .map(|index| soldier_phase(&unit, AnimationState::Idle, 7, index))
                 .collect::<Vec<_>>()
         );
         assert!(phases.iter().all(|phase| (0.0..1.0).contains(phase)));
@@ -867,7 +1200,7 @@ mod tests {
                 .any(|pair| (pair[0] - pair[1]).abs() > 0.05)
         );
         // Marching cadence follows core speed: one walk stride per 1.4 m.
-        let walk = |tick| soldier_phase(&unit, Locomotion::Walk, tick, 0);
+        let walk = |tick| soldier_phase(&unit, AnimationState::Walk, tick, 0);
         assert!((walk(14) - walk(0)).abs() < 1e-4);
     }
 
@@ -901,7 +1234,7 @@ mod tests {
             let battle = battle_at(location, position);
             let unit = unit(&battle);
             let mut saw_relief = false;
-            for locomotion in Locomotion::ALL {
+            for locomotion in AnimationState::ALL {
                 let gait = UnitGait {
                     locomotion,
                     heading: [0.6, 0.8],
@@ -912,7 +1245,8 @@ mod tests {
                         battle.terrain(),
                         battle.battlefield(),
                         &rig,
-                        gait,
+                        gait.heading,
+                        gait.locomotion,
                         *center,
                         phase,
                     );
@@ -937,5 +1271,171 @@ mod tests {
             }
             assert_eq!(saw_relief, expects_relief, "{location:?} at {position:?}");
         }
+    }
+
+    fn states(unit: &RenderUnitInstance, stance: CombatStance, tick: u64) -> Vec<AnimationState> {
+        let animation = unit_animation(unit, stance, None);
+        (0..unit.soldier_centers_mm.len())
+            .map(|soldier| soldier_animation(unit, animation, tick, soldier).0)
+            .collect()
+    }
+
+    #[test]
+    fn engagement_state_maps_to_combat_stances() {
+        let battle = battle_at(
+            BattlefieldLocation::ForestClearing,
+            BattlePoint::new(20_000, 50_000),
+        );
+        let mut spears = unit(&battle);
+        let frontage = usize::from(spears.frontage_slots);
+        assert!(frontage > 0 && frontage < spears.soldier_centers_mm.len());
+
+        assert_eq!(combat_stance(&spears, false), CombatStance::None);
+        assert!(
+            states(&spears, CombatStance::None, 5)
+                .iter()
+                .all(|state| *state == AnimationState::Idle)
+        );
+
+        // Defending: the core frontage braces, the ranks behind wait ready.
+        let stance = combat_stance(&spears, true);
+        assert_eq!(stance, CombatStance::Defending);
+        let defending = states(&spears, stance, 5);
+        assert!(
+            defending[..frontage]
+                .iter()
+                .all(|s| *s == AnimationState::Defend)
+        );
+        assert!(
+            defending[frontage..]
+                .iter()
+                .all(|s| *s == AnimationState::Ready)
+        );
+
+        // Attacking: a core engagement target takes precedence over being targeted.
+        spears.engagement_target = Some("defenders".to_owned());
+        let stance = combat_stance(&spears, true);
+        assert_eq!(stance, CombatStance::Attacking);
+        let attacking = states(&spears, stance, 5);
+        assert!(
+            attacking[..frontage]
+                .iter()
+                .all(|s| *s == AnimationState::Attack)
+        );
+        assert!(
+            attacking[frontage..]
+                .iter()
+                .all(|s| *s == AnimationState::Ready)
+        );
+
+        // Locomotion wins over a stance: closing in walks, a rout flees.
+        let mut closing = spears.clone();
+        closing.destination = Some(BattlePoint::new(40_000, 50_000));
+        assert!(
+            states(&closing, stance, 5)
+                .iter()
+                .all(|state| *state == AnimationState::Walk)
+        );
+        let mut routed = spears.clone();
+        routed.routed = true;
+        assert!(
+            states(&routed, stance, 5)
+                .iter()
+                .all(|state| *state == AnimationState::Routed)
+        );
+    }
+
+    #[test]
+    fn core_hit_events_drive_bounded_deterministic_reactions() {
+        let battle = battle_at(
+            BattlefieldLocation::ForestClearing,
+            BattlePoint::new(20_000, 50_000),
+        );
+        let mut spears = unit(&battle);
+        spears.engagement_target = Some("defenders".to_owned());
+        spears.soldier_events = vec![
+            RenderSoldierEvent::Hit {
+                tick: 100,
+                soldier: 2,
+            },
+            // A later event of the same soldier restarts the reaction.
+            RenderSoldierEvent::Hit {
+                tick: 105,
+                soldier: 2,
+            },
+            // Events beyond the captured tick are ignored (replay seeking).
+            RenderSoldierEvent::Hit {
+                tick: 500,
+                soldier: 3,
+            },
+        ];
+        let animation = unit_animation(&spears, CombatStance::Attacking, None);
+        let at = |tick, soldier| soldier_animation(&spears, animation, tick, soldier);
+
+        assert_eq!(at(99, 2).0, AnimationState::Attack);
+        assert_eq!(at(100, 2), (AnimationState::Hit, 0.0));
+        assert_eq!(at(104, 2), (AnimationState::Hit, 0.4));
+        assert_eq!(at(105, 2), (AnimationState::Hit, 0.0));
+        assert_eq!(at(105 + HIT_TICKS - 1, 2).0, AnimationState::Hit);
+        assert_eq!(at(105 + HIT_TICKS, 2).0, AnimationState::Attack);
+        // Only the struck soldier reacts; animation picks no other victim.
+        assert_eq!(at(104, 1).0, AnimationState::Attack);
+        assert_eq!(at(104, 3).0, AnimationState::Attack);
+        // Hits interrupt locomotion too, and every phase stays in range.
+        let mut routed = spears.clone();
+        routed.routed = true;
+        let routed_animation = unit_animation(&routed, CombatStance::Attacking, None);
+        assert_eq!(
+            soldier_animation(&routed, routed_animation, 101, 2).0,
+            AnimationState::Hit
+        );
+        // Rapid state flips and replays map every tick to the same bounded pose.
+        for tick in 0..600 {
+            for soldier in 0..spears.soldier_centers_mm.len() {
+                let (state, phase) = at(tick, soldier);
+                assert_eq!((state, phase), at(tick, soldier));
+                assert!((0.0..1.0).contains(&phase), "{state:?} {phase}");
+            }
+        }
+    }
+
+    #[test]
+    fn core_deaths_fall_outside_the_formation_and_expire() {
+        let battle = battle_at(
+            BattlefieldLocation::ForestClearing,
+            BattlePoint::new(20_000, 50_000),
+        );
+        let mut spears = unit(&battle);
+        let living = spears.soldier_centers_mm.len();
+        let center_mm = [21_000.0, 900.0, 47_000.0];
+        spears.soldier_events = vec![RenderSoldierEvent::Death {
+            tick: 50,
+            center_mm,
+        }];
+        assert_eq!(fallen_soldiers(&spears, 49).count(), 0);
+        assert_eq!(
+            fallen_soldiers(&spears, 50).collect::<Vec<_>>(),
+            vec![(center_mm, 0.0)]
+        );
+        // The fall plays over DEATH_TICKS, then holds the lying pose.
+        let (_, falling) = fallen_soldiers(&spears, 50 + DEATH_TICKS / 2)
+            .next()
+            .unwrap();
+        assert!((falling - 0.5).abs() < 1e-6);
+        let last_phase = (POSE_PHASES - 1) as f32 / POSE_PHASES as f32;
+        for tick in [50 + DEATH_TICKS, 50 + FALLEN_VISIBLE_TICKS - 1] {
+            assert_eq!(fallen_soldiers(&spears, tick).next().unwrap().1, last_phase);
+        }
+        assert_eq!(
+            fallen_soldiers(&spears, 50 + FALLEN_VISIBLE_TICKS).count(),
+            0
+        );
+        // The dead never occupy or animate a living formation slot.
+        assert_eq!(spears.soldier_centers_mm.len(), living);
+        assert!(
+            states(&spears, CombatStance::None, 60)
+                .iter()
+                .all(|state| *state == AnimationState::Idle)
+        );
     }
 }
