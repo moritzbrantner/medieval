@@ -37,6 +37,10 @@ jobs:
         run: find web -type f \( -name '*.js' -o -name '*.mjs' \) -print0 | sort -z | xargs -0 -n1 node --check
       - name: Test web contracts
         run: node --test web-tests/*.test.mjs
+      - name: Verify the cavalry package matches its recipe
+        run: |
+          node scripts/build-cavalry-assets.mjs
+          git diff --exit-code -- crates/medieval-renderer/assets/cavalry
 
   asset-validation:
     if: github.event_name == 'pull_request'

@@ -274,6 +274,20 @@ test("unit kinds remain inspectable in the optional core-projected army roster",
   await page.screenshot({ path: test.info().outputPath("unit-kinds.png") });
 });
 
+test("knight formations render through the horse-and-rider cavalry package", async ({ page }) => {
+  await page.goto("/battle.html?e2e-controls=1");
+  await page.getByRole("button", { name: "Enter battle" }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-controls-e2e-ready", "true");
+  const knights = (await status(page)).units.filter((unit) => unit.unitKind === "knights");
+  expect(knights.length).toBeGreaterThan(0);
+  const mounted = knights.reduce((total, unit) => total + unit.soldiers, 0);
+  await expect.poll(async () => (await status(page)).cavalry).toEqual({
+    package: "horse-and-rider",
+    instances: mounted,
+  });
+  await page.screenshot({ path: test.info().outputPath("cavalry-formations.png") });
+});
+
 test("withdrawal preserves escaped soldiers and projects the core terminal result", async ({ page }) => {
   await page.goto("/battle.html?e2e-controls=1");
   await page.getByRole("button", { name: "Enter battle" }).click();

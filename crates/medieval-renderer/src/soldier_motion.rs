@@ -31,14 +31,74 @@ pub(crate) const JOINT_RIGHT_LEG: usize = 3;
 pub(crate) const JOINT_LEFT_ARM: usize = 4;
 pub(crate) const JOINT_RIGHT_ARM: usize = 5;
 pub(crate) const JOINT_COUNT: usize = 6;
-const JOINT_PARENTS: [Option<usize>; JOINT_COUNT] = [
-    None,
-    Some(JOINT_PELVIS),
-    Some(JOINT_PELVIS),
-    Some(JOINT_PELVIS),
-    Some(JOINT_TORSO),
-    Some(JOINT_TORSO),
-];
+
+/// How the six rigid joints are read for one packaged character.
+///
+/// A `Mount` is a horse with its rider: the pelvis joint carries the horse
+/// body, the leg joints its hind legs, the arm joints its forelegs, and the
+/// torso joint the whole seated rider pivoting on the saddle.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BodyPlan {
+    Humanoid,
+    Mount,
+}
+
+impl BodyPlan {
+    const fn parents(self) -> [Option<usize>; JOINT_COUNT] {
+        let limb_parent = match self {
+            Self::Humanoid => JOINT_TORSO,
+            Self::Mount => JOINT_PELVIS,
+        };
+        [
+            None,
+            Some(JOINT_PELVIS),
+            Some(JOINT_PELVIS),
+            Some(JOINT_PELVIS),
+            Some(limb_parent),
+            Some(limb_parent),
+        ]
+    }
+
+    /// Joint for a packaged mesh part group; weapons ride on the hand that
+    /// holds them, and a mount's rider parts ride on the rider joint.
+    pub(crate) fn joint_for_group(self, group: &str) -> Option<usize> {
+        Some(match (self, group) {
+            (
+                Self::Humanoid,
+                "torso" | "armored-torso" | "head" | "helmet" | "quiver" | "left-pauldron"
+                | "right-pauldron",
+            ) => JOINT_TORSO,
+            (Self::Humanoid, "left-leg") => JOINT_LEFT_LEG,
+            (Self::Humanoid, "right-leg") => JOINT_RIGHT_LEG,
+            (Self::Humanoid, "left-arm" | "shield") => JOINT_LEFT_ARM,
+            (Self::Humanoid, "right-arm" | "spear" | "sword" | "bow-stave" | "bow-string") => {
+                JOINT_RIGHT_ARM
+            }
+            (
+                Self::Mount,
+                "barrel" | "caparison" | "neck" | "mane" | "muzzle" | "tail" | "saddle",
+            ) => JOINT_PELVIS,
+            (Self::Mount, "hind-left-leg" | "hind-left-hoof") => JOINT_LEFT_LEG,
+            (Self::Mount, "hind-right-leg" | "hind-right-hoof") => JOINT_RIGHT_LEG,
+            (Self::Mount, "fore-left-leg" | "fore-left-hoof") => JOINT_LEFT_ARM,
+            (Self::Mount, "fore-right-leg" | "fore-right-hoof") => JOINT_RIGHT_ARM,
+            (Self::Mount, "lance" | "pennon") => JOINT_TORSO,
+            (Self::Mount, rider) if rider.starts_with("rider-") => JOINT_TORSO,
+            _ => return None,
+        })
+    }
+
+    /// The limb joint whose pivot this group's bounds place, if any.
+    pub(crate) fn limb_for_group(self, group: &str) -> Option<usize> {
+        Some(match (self, group) {
+            (Self::Humanoid, "left-leg") | (Self::Mount, "hind-left-leg") => JOINT_LEFT_LEG,
+            (Self::Humanoid, "right-leg") | (Self::Mount, "hind-right-leg") => JOINT_RIGHT_LEG,
+            (Self::Humanoid, "left-arm") | (Self::Mount, "fore-left-leg") => JOINT_LEFT_ARM,
+            (Self::Humanoid, "right-arm") | (Self::Mount, "fore-right-leg") => JOINT_RIGHT_ARM,
+            _ => return None,
+        })
+    }
+}
 
 /// Sampled phases per animation clip in the GPU pose palette.
 pub(crate) const POSE_PHASES: usize = 16;
@@ -66,6 +126,11 @@ pub(crate) const DEATH_TICKS: u64 = 24;
 pub(crate) const FALLEN_VISIBLE_TICKS: u64 = 200;
 /// Share of the death clip spent falling; the rest holds the lying pose.
 const DEATH_FALL_SHARE: f32 = 0.8;
+/// Mount gait: leg swing relative to infantry stride, rider lean relative to
+/// infantry torso lean, and hip drop (share of leg length) of a fallen horse.
+const MOUNT_STRIDE_SHARE: f32 = 0.75;
+const MOUNT_RIDER_LEAN_SHARE: f32 = 0.8;
+const MOUNT_DEATH_SINK: f32 = 0.67;
 /// Moving units whose facing points this far from their destination bearing
 /// are wheeling onto a new heading.
 const TURN_MIN_ANGLE_COS: f32 = 0.5;
@@ -243,6 +308,80 @@ impl AnimationState {
             _ => unreachable!("locomotion clips use gait curves"),
         }
     }
+
+    /// Mount clip at time `t`: `legs` are the hind legs, `arms` the forelegs,
+    /// and the torso channel leans the seated rider. Locomotion is a diagonal
+    /// trot; charge pace and stances follow the same state semantics as
+    /// infantry, but charge truth stays in core.
+    fn mount_pose(self, t: f32) -> PoseAngles {
+        let angle = t * TAU;
+        if let Some(curves) = self.gait() {
+            // Hind-left moves with fore-right, hind-right with fore-left.
+            let swing = curves.leg_swing * MOUNT_STRIDE_SHARE * angle.sin();
+            return PoseAngles {
+                torso_pitch: curves.torso_lean * MOUNT_RIDER_LEAN_SHARE
+                    + curves.torso_sway * (2.0 * angle).cos(),
+                torso_yaw: curves.torso_twist * angle.sin(),
+                legs: [swing, -swing],
+                arms: [-swing, swing],
+                ..PoseAngles::REST
+            };
+        }
+        match self {
+            // Collected and alert; the rider sits upright.
+            Self::Ready => PoseAngles {
+                torso_pitch: 0.05 + 0.02 * angle.cos(),
+                legs: [0.08, -0.08],
+                arms: [-0.1, 0.05],
+                ..PoseAngles::REST
+            },
+            // The rider strikes from the saddle while the horse paws forward.
+            Self::Attack => {
+                let strike = 0.5 - 0.5 * angle.cos();
+                PoseAngles {
+                    pelvis_pitch: -0.08 * strike,
+                    torso_pitch: 0.05 + 0.3 * strike,
+                    torso_yaw: 0.3 * strike - 0.1,
+                    legs: [0.05, -0.05],
+                    arms: [-0.6 * strike, 0.1],
+                    ..PoseAngles::REST
+                }
+            }
+            // Braced: forelegs planted forward, rider sitting back.
+            Self::Defend => PoseAngles {
+                torso_pitch: -0.1 + 0.02 * angle.sin(),
+                torso_yaw: -0.15,
+                legs: [0.1, 0.1],
+                arms: [-0.15, -0.15],
+                ..PoseAngles::REST
+            },
+            // The horse shies up and the rider rocks back, then both recover.
+            Self::Hit => {
+                let recoil = (t * std::f32::consts::PI).sin();
+                PoseAngles {
+                    pelvis_pitch: -0.12 * recoil,
+                    torso_pitch: -0.3 * recoil,
+                    torso_yaw: 0.15 * recoil,
+                    arms: [-0.3 * recoil, -0.2 * recoil],
+                    ..PoseAngles::REST
+                }
+            }
+            // Horse and rider roll onto their side and stay down.
+            Self::Death => {
+                let x = (t / DEATH_FALL_SHARE).min(1.0);
+                let fall = x * x * (3.0 - 2.0 * x);
+                PoseAngles {
+                    pelvis_roll: 1.45 * fall,
+                    pelvis_sink: MOUNT_DEATH_SINK * fall,
+                    torso_pitch: -0.2 * fall,
+                    legs: [0.3 * fall, -0.2 * fall],
+                    arms: [-0.3 * fall, 0.2 * fall],
+                    ..PoseAngles::REST
+                }
+            }
+            _ => unreachable!("locomotion clips use gait curves"),
+        }
+    }
 }
 
 /// Peak joint angles in radians for one locomotion cycle.
@@ -261,6 +400,8 @@ struct GaitCurves {
 struct PoseAngles {
     /// Whole-body pitch about the hip.
     pelvis_pitch: f32,
+    /// Whole-body roll about the front axis (mounts falling onto their side).
+    pelvis_roll: f32,
     /// Hip lowered by this share of the leg length, on top of the drop that
     /// keeps the planted sole on the ground.
     pelvis_sink: f32,
@@ -273,6 +414,7 @@ struct PoseAngles {
 impl PoseAngles {
     const REST: Self = Self {
         pelvis_pitch: 0.0,
+        pelvis_roll: 0.0,
         pelvis_sink: 0.0,
         torso_pitch: 0.0,
         torso_yaw: 0.0,
@@ -284,6 +426,7 @@ impl PoseAngles {
 /// Rigid-part humanoid rig built from the packaged mesh part groups.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct SoldierRig {
+    plan: BodyPlan,
     skeleton: Skeleton,
     pivots: [[f32; 3]; JOINT_COUNT],
     leg_length_mm: f32,
@@ -291,37 +434,27 @@ pub(crate) struct SoldierRig {
     feet: [[f32; 3]; 2],
 }
 
-/// Joint for a packaged mesh part group; weapons ride on the hand that holds them.
-pub(crate) fn joint_for_group(group: &str) -> Option<usize> {
-    Some(match group {
-        "torso" | "armored-torso" | "head" | "helmet" | "quiver" | "left-pauldron"
-        | "right-pauldron" => JOINT_TORSO,
-        "left-leg" => JOINT_LEFT_LEG,
-        "right-leg" => JOINT_RIGHT_LEG,
-        "left-arm" | "shield" => JOINT_LEFT_ARM,
-        "right-arm" | "spear" | "sword" | "bow-stave" | "bow-string" => JOINT_RIGHT_ARM,
-        _ => return None,
-    })
-}
-
-/// Axis-aligned bounds of the limb groups that place the rig pivots.
+/// Axis-aligned bounds of the limb groups that place the rig pivots, indexed
+/// by joint, plus a mount's bind-space saddle seat for its rider joint.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct LimbBounds {
-    pub(crate) left_leg: Option<([f32; 3], [f32; 3])>,
-    pub(crate) right_leg: Option<([f32; 3], [f32; 3])>,
-    pub(crate) left_arm: Option<([f32; 3], [f32; 3])>,
-    pub(crate) right_arm: Option<([f32; 3], [f32; 3])>,
+    pub(crate) joints: [Option<([f32; 3], [f32; 3])>; JOINT_COUNT],
+    pub(crate) seat: Option<[f32; 3]>,
 }
 
 impl SoldierRig {
-    pub(crate) fn from_limb_bounds(archetype: &str, limbs: LimbBounds) -> Result<Self, String> {
-        let require = |bounds: Option<([f32; 3], [f32; 3])>, part: &str| {
-            bounds.ok_or_else(|| format!("{archetype} rig is missing its {part} part"))
+    pub(crate) fn from_limb_bounds(
+        archetype: &str,
+        plan: BodyPlan,
+        limbs: LimbBounds,
+    ) -> Result<Self, String> {
+        let require = |joint: usize, part: &str| {
+            limbs.joints[joint].ok_or_else(|| format!("{archetype} rig is missing its {part} part"))
         };
-        let left_leg = require(limbs.left_leg, "left-leg")?;
-        let right_leg = require(limbs.right_leg, "right-leg")?;
-        let left_arm = require(limbs.left_arm, "left-arm")?;
-        let right_arm = require(limbs.right_arm, "right-arm")?;
+        let left_leg = require(JOINT_LEFT_LEG, "left leg")?;
+        let right_leg = require(JOINT_RIGHT_LEG, "right leg")?;
+        let left_arm = require(JOINT_LEFT_ARM, "left arm or foreleg")?;
+        let right_arm = require(JOINT_RIGHT_ARM, "right arm or foreleg")?;
         let hip_mm = left_leg.1[1].min(right_leg.1[1]);
         let center_x = |(min, max): ([f32; 3], [f32; 3])| (min[0] + max[0]) * 0.5;
         let center_z = |(min, max): ([f32; 3], [f32; 3])| (min[2] + max[2]) * 0.5;
@@ -334,15 +467,22 @@ impl SoldierRig {
                 center_z(bounds),
             ]
         };
+        let torso = match plan {
+            BodyPlan::Humanoid => [0.0, hip_mm, 0.0],
+            BodyPlan::Mount => limbs
+                .seat
+                .ok_or_else(|| format!("{archetype} mount rig is missing its rider seat"))?,
+        };
         let pivots = [
             [0.0, hip_mm, 0.0],
-            [0.0, hip_mm, 0.0],
+            torso,
             [center_x(left_leg), hip_mm, center_z(left_leg)],
             [center_x(right_leg), hip_mm, center_z(right_leg)],
             shoulder(left_arm),
             shoulder(right_arm),
         ];
-        let joints = JOINT_PARENTS
+        let joints = plan
+            .parents()
             .iter()
             .zip(pivots)
             .map(|(parent, pivot)| Joint {
@@ -353,6 +493,7 @@ impl SoldierRig {
         let skeleton = Skeleton::new(joints)
             .map_err(|error| format!("{archetype} rig is invalid: {error}"))?;
         Ok(Self {
+            plan,
             skeleton,
             pivots,
             leg_length_mm: hip_mm,
@@ -369,7 +510,7 @@ impl SoldierRig {
 
     fn bind_local(&self, joint: usize) -> Vec3 {
         let pivot = self.pivots[joint];
-        let parent = JOINT_PARENTS[joint].map_or([0.0; 3], |parent| self.pivots[parent]);
+        let parent = self.plan.parents()[joint].map_or([0.0; 3], |parent| self.pivots[parent]);
         Vec3::new(
             pivot[0] - parent[0],
             pivot[1] - parent[1],
@@ -384,7 +525,11 @@ impl SoldierRig {
         let poses: Vec<(f32, PoseAngles)> = (0..=KEYS)
             .map(|key| {
                 let time = key as f32 / KEYS as f32;
-                (time, state.pose(time))
+                let pose = match self.plan {
+                    BodyPlan::Humanoid => state.pose(time),
+                    BodyPlan::Mount => state.mount_pose(time),
+                };
+                (time, pose)
             })
             .collect();
         let rotation = |node, value: &dyn Fn(&PoseAngles) -> Quat| AnimationTrack::Rotation {
@@ -424,7 +569,9 @@ impl SoldierRig {
                 track: KeyframeTrack::new(pelvis_frames, Interpolation::Linear)
                     .expect("ordered pelvis keyframes"),
             },
-            rotation(JOINT_PELVIS, &|pose| pitch(pose.pelvis_pitch)),
+            rotation(JOINT_PELVIS, &|pose| {
+                Quat::from_euler_xyz(pose.pelvis_pitch, 0.0, pose.pelvis_roll)
+            }),
             rotation(JOINT_TORSO, &|pose| {
                 Quat::from_euler_xyz(pose.torso_pitch, pose.torso_yaw, 0.0)
             }),
@@ -448,7 +595,9 @@ impl SoldierRig {
             .collect();
         clip.sample(phase * clip.duration(), &mut pose)
             .expect("gait clip targets rig joints");
-        let nodes: Vec<TransformNode> = JOINT_PARENTS
+        let nodes: Vec<TransformNode> = self
+            .plan
+            .parents()
             .iter()
             .zip(pose)
             .map(|(parent, local)| TransformNode {
@@ -961,9 +1110,15 @@ mod tests {
         assert_eq!(rig.pivots[JOINT_LEFT_LEG], [-140.0, 700.0, 0.0]);
         assert_eq!(rig.pivots[JOINT_RIGHT_LEG], [140.0, 700.0, 0.0]);
         assert_eq!(rig.feet, [[-140.0, 0.0, 0.0], [140.0, 0.0, 0.0]]);
-        assert_eq!(joint_for_group("spear"), Some(JOINT_RIGHT_ARM));
-        assert_eq!(joint_for_group("shield"), Some(JOINT_LEFT_ARM));
-        assert_eq!(joint_for_group("cape"), None);
+        assert_eq!(
+            BodyPlan::Humanoid.joint_for_group("spear"),
+            Some(JOINT_RIGHT_ARM)
+        );
+        assert_eq!(
+            BodyPlan::Humanoid.joint_for_group("shield"),
+            Some(JOINT_LEFT_ARM)
+        );
+        assert_eq!(BodyPlan::Humanoid.joint_for_group("cape"), None);
     }
 
     #[test]
@@ -1049,6 +1204,62 @@ mod tests {
             skin[JOINT_TORSO].apply([0.0, rig.leg_length_mm() * 2.0, 0.0])
         };
         assert!(torso_top(POSE_PHASES / 2)[2] < torso_top(0)[2] - 100.0);
+    }
+
+    #[test]
+    fn mounts_trot_on_diagonal_pairs_and_fall_onto_their_side() {
+        let rig = CharacterAssetPack::load().unwrap().cavalry.rig;
+        assert_eq!(rig.plan, BodyPlan::Mount);
+        // Hooves: hind soles from the rig, fore soles below the shoulders.
+        let hooves = |state, phase: usize| {
+            let clip = rig.animation_clip(state);
+            let skin = rig.sample_skin(&clip, phase as f32 / POSE_PHASES as f32);
+            let fore = |joint: usize| {
+                let [x, _, z] = rig.pivots[joint];
+                skin[joint].apply([x, 0.0, z])
+            };
+            [
+                skin[JOINT_LEFT_LEG].apply(rig.feet[0]),
+                skin[JOINT_RIGHT_LEG].apply(rig.feet[1]),
+                fore(JOINT_LEFT_ARM),
+                fore(JOINT_RIGHT_ARM),
+            ]
+        };
+        for state in [
+            AnimationState::Idle,
+            AnimationState::Walk,
+            AnimationState::Run,
+        ] {
+            for phase in 0..POSE_PHASES {
+                let [hind_left, hind_right, fore_left, fore_right] = hooves(state, phase);
+                let lowest = hind_left[1].min(hind_right[1]);
+                assert!(lowest.abs() < 12.0, "{state:?} {phase}: {lowest}");
+                // Diagonal pairs (hind-left + fore-right) swing together.
+                let hind = hind_left[2] - hind_right[2];
+                let fore = fore_right[2] - fore_left[2];
+                assert!(
+                    (hind - fore).abs() <= 0.15 * hind.abs() + 1.0,
+                    "{state:?} {phase}: {hind} vs {fore}"
+                );
+            }
+        }
+        let quarter = POSE_PHASES / 4;
+        let [hind_left, hind_right, ..] = hooves(AnimationState::Run, quarter);
+        assert!((hind_left[2] - hind_right[2]).abs() > 500.0);
+        // The rider (torso joint) leans forward at the charge.
+        let rider_head = |state| {
+            let clip = rig.animation_clip(state);
+            let skin = rig.sample_skin(&clip, 0.0);
+            let seat = rig.pivots[JOINT_TORSO];
+            skin[JOINT_TORSO].apply([seat[0], seat[1] + 900.0, seat[2]])
+        };
+        assert!(rider_head(AnimationState::Run)[2] > rider_head(AnimationState::Idle)[2] + 100.0);
+        // Dead mounts roll onto their side: the saddle ends low and to one side.
+        let clip = rig.animation_clip(AnimationState::Death);
+        let skin = rig.sample_skin(&clip, (POSE_PHASES - 1) as f32 / POSE_PHASES as f32);
+        let saddle = skin[JOINT_PELVIS].apply(rig.pivots[JOINT_TORSO]);
+        assert!(saddle[1] < 700.0 && saddle[1] > 0.0, "{saddle:?}");
+        assert!(saddle[0].abs() > 400.0, "{saddle:?}");
     }
 
     #[test]

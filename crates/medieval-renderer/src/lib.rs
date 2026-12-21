@@ -6,6 +6,7 @@ mod soldier_motion;
 mod terrain;
 
 pub use camera::{Camera3d, ViewportRay};
+pub use character_assets::CavalryPackage;
 pub use gpu::GpuBattleRenderer;
 pub use scene::{
     BattleRenderSnapshot, RenderSiegeArea, RenderSiegeCapture, RenderSiegeEngine,
