@@ -1,0 +1,2 @@
+# Online Battle content hashes must match on every platform.
+crates/medieval-renderer/assets/characters/* -text

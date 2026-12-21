@@ -30,18 +30,6 @@ if (typeof globalThis.CustomEvent === "undefined") {
 
 const controller = await readFile(new URL("../web/online-battle.js", import.meta.url), "utf8");
 const cargo = await readFile(new URL("../Cargo.toml", import.meta.url), "utf8");
-const lobbySession = await readFile(
-  new URL("../web/vendor/multiplayer-setup-service/lobby-session.js", import.meta.url),
-  "utf8",
-);
-const resilientLobbySession = await readFile(
-  new URL("../web/vendor/multiplayer-setup-service/resilient-lobby-session.js", import.meta.url),
-  "utf8",
-);
-const gameCommands = await readFile(
-  new URL("../web/vendor/multiplayer-setup-service/game-commands.js", import.meta.url),
-  "utf8",
-);
 const tauriConfig = JSON.parse(await readFile(new URL("../src-tauri/tauri.conf.json", import.meta.url), "utf8"));
 
 function gitBlobSha(content) {
@@ -85,7 +73,7 @@ class LinkedSession extends EventTarget {
 test("Medieval owns a release and battle-protocol readiness contract", () => {
   assert.match(cargo, new RegExp(`version = "${MEDIEVAL_RELEASE.replaceAll(".", "\\.")}"`));
   assert.equal(MEDIEVAL_BATTLE_PROTOCOL, 1);
-  assert.equal(MEDIEVAL_READINESS_PROTOCOL, 2);
+  assert.equal(MEDIEVAL_READINESS_PROTOCOL, 3);
   assert.equal(MEDIEVAL_READINESS_COMMAND, "medieval.battle.ready");
   assert.deepEqual(BATTLE_LOCATIONS, ["mountainPass", "forestClearing", "riverFord"]);
   assert.equal(normalizeBattleLocation("riverFord"), "riverFord");
@@ -103,13 +91,44 @@ test("Medieval owns a release and battle-protocol readiness contract", () => {
 });
 
 test("compatible readiness enables the battle gate only after the direct peer is connected", () => {
-  const peerReadiness = inspectReadinessMessage(createReadinessMessage({ ready: true }));
+  const peerReadiness = inspectReadinessMessage(createReadinessMessage({ ready: true, contentReady: true }));
+  const gate = { peerConnected: true, localReady: true, localContentReady: true, peerReadiness };
   assert.equal(peerReadiness.recognized, true);
   assert.equal(peerReadiness.compatible, true);
   assert.equal(peerReadiness.ready, true);
-  assert.equal(canStartBattle({ peerConnected: true, localReady: true, peerReadiness }), true);
-  assert.equal(canStartBattle({ peerConnected: false, localReady: true, peerReadiness }), false);
-  assert.equal(canStartBattle({ peerConnected: true, localReady: false, peerReadiness }), false);
+  assert.equal(peerReadiness.contentReady, true);
+  assert.equal(canStartBattle(gate), true);
+  assert.equal(canStartBattle({ ...gate, peerConnected: false }), false);
+  assert.equal(canStartBattle({ ...gate, localReady: false }), false);
+});
+
+test("Start battle requires verified battle content on both peers", () => {
+  const peerVerifying = inspectReadinessMessage(createReadinessMessage({ ready: true, contentReady: false }));
+  const peerVerified = inspectReadinessMessage(createReadinessMessage({ ready: true, contentReady: true }));
+  assert.equal(peerVerifying.compatible, true);
+  assert.equal(
+    canStartBattle({ peerConnected: true, localReady: true, localContentReady: true, peerReadiness: peerVerifying }),
+    false,
+  );
+  assert.equal(
+    canStartBattle({ peerConnected: true, localReady: true, localContentReady: false, peerReadiness: peerVerified }),
+    false,
+  );
+});
+
+test("a different battle content set fails closed even when the friend claims readiness", () => {
+  const mismatch = inspectReadinessMessage({
+    ...createReadinessMessage({ ready: true, contentReady: true }),
+    contentFingerprint: "0".repeat(64),
+  });
+  assert.equal(mismatch.recognized, true);
+  assert.equal(mismatch.compatible, false);
+  assert.equal(mismatch.contentReady, false);
+  assert.match(mismatch.reason, /Battle content mismatch/);
+  assert.equal(
+    canStartBattle({ peerConnected: true, localReady: true, localContentReady: true, peerReadiness: mismatch }),
+    false,
+  );
 });
 
 test("different battlefield selections fail closed before a match starts", () => {
@@ -235,7 +254,7 @@ test("the controller delegates identity/recovery to LobbySession and readiness w
   assert.match(controller, /new GameCommands\(/);
   assert.match(controller, /await current\.host\(2\)/);
   assert.match(controller, /await current\.join\(code\)/);
-  assert.match(controller, /contentSharing:\s*false/);
+  assert.match(controller, /contentSharing:\s*true/);
   assert.match(controller, /readinessSendPending/);
   assert.match(controller, /battleLocationSelect/);
   assert.match(controller, /normalizeBattleLocation/);
@@ -264,8 +283,22 @@ test("the desktop CSP allows rendezvous connections while scripts stay self-host
   assert.match(csp, /http:\/\/127\.0\.0\.1:8787/);
 });
 
-test("vendored multiplayer helpers are exact pinned upstream source copies", () => {
-  assert.equal(gitBlobSha(lobbySession), "4cc08e8ee9e10e68d33a4198033d74675236760b");
-  assert.equal(gitBlobSha(resilientLobbySession), "6f9e7e425f88d896915719a8c1d38828d8559e26");
-  assert.equal(gitBlobSha(gameCommands), "3b9c2b9c1177b128501c979da837d4b16d342c64");
+test("vendored multiplayer helpers are exact pinned upstream source copies", async () => {
+  const pinned = {
+    "lobby-session.js": "4cc08e8ee9e10e68d33a4198033d74675236760b",
+    "resilient-lobby-session.js": "2a047238640bc82cfa3a9fd7108a5893e31567ef",
+    "game-commands.js": "3b9c2b9c1177b128501c979da837d4b16d342c64",
+    "content-verification.js": "8e7338d06b3b4c26d0067931fb959435548facab",
+    "verified-chunk-store.js": "7bbfd455f717f541c5ea1f63b16b526518c4eb9b",
+    "persistent-verified-chunk-store.js": "085179b164a2eda1af1cc883549edb6e23d84c74",
+    "content-seeder-discovery.js": "f3857b8903f00bd16f9d29a46a4f1cd6bf969452",
+    "content-peer-pool.js": "920d12e5b8316bc7ec2646386ad722a9e9f52fcf",
+    "content-upload-budget.js": "5f4214fa3ed3c2a42befcfeda28ab121a382bc03",
+    "content-chunk-exchange.js": "9458ea292c541e8da01ec2b5b0f41fc2c80f8df4",
+    "content-swarm-downloader.js": "bad9187fb5d7538f4d527bb9a3a2ac089654add6",
+  };
+  for (const [file, blob] of Object.entries(pinned)) {
+    const source = await readFile(new URL(`../web/vendor/multiplayer-setup-service/${file}`, import.meta.url), "utf8");
+    assert.equal(gitBlobSha(source), blob, file);
+  }
 });
