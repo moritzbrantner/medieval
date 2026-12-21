@@ -10,4 +10,4 @@ medieval-core = { path = "../medieval-core" }
 serde.workspace = true
 serde_json.workspace = true
 wgpu = "30.0.1"
-three-d-formats = { git = "https://github.com/moritzbrantner/3d-lab", rev = "371d7059626f0a4730bcb4d5881802f1f07965db" }
+three-d-formats = { git = "https://github.com/moritzbrantner/3d-lab", rev = "3d7fcc006d4cf213c6078d6b3a5568a9262d0f7e" }
