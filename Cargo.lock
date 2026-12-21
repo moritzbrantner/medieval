@@ -2157,6 +2157,8 @@ dependencies = [
  "medieval-core",
  "serde",
  "serde_json",
+ "three-d-animation",
+ "three-d-core",
  "three-d-formats",
  "wgpu",
 ]

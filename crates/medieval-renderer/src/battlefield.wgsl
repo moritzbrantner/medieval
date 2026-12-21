@@ -15,6 +15,14 @@ var<uniform> camera: CameraUniform;
 @group(0) @binding(1)
 var<uniform> character_palette: CharacterPalette;
 
+// Locomotion × phase × joint rigid skin transforms: (rotation quat, translation).
+struct PosePalette {
+    entries: array<vec4<f32>, 960>,
+};
+
+@group(1) @binding(0)
+var<uniform> pose_palette: PosePalette;
+
 struct VertexInput {
     @builtin(vertex_index) vertex_index: u32,
     @location(0) center_material: vec4<f32>,
@@ -37,6 +45,10 @@ struct CharacterVertexInput {
     @location(4) normal_padding: vec4<f32>,
     @location(5) origin_side: vec4<f32>,
     @location(6) visual: vec4<f32>,
+    @location(9) skin: vec4<f32>,
+    @location(10) axis_x_left_lift: vec4<f32>,
+    @location(11) axis_y_right_lift: vec4<f32>,
+    @location(12) axis_z_pose: vec4<f32>,
 };
 
 struct CharacterVertexOutput {
@@ -152,13 +164,35 @@ fn vs_main(input: VertexInput) -> VertexOutput {
     return output;
 }
 
+fn quat_rotate(q: vec4<f32>, v: vec3<f32>) -> vec3<f32> {
+    let t = 2.0 * cross(q.xyz, v);
+    return v + q.w * t + cross(q.xyz, t);
+}
+
 @vertex
 fn vs_character(input: CharacterVertexInput) -> CharacterVertexOutput {
-    let world_position = input.origin_side.xyz + input.position_role.xyz;
+    let joint = u32(input.skin.x + 0.5);
+    // Terrain contact: lift a sole toward the hip before posing the leg.
+    var bind_position = input.position_role.xyz;
+    if joint == 2u {
+        bind_position.y += input.axis_x_left_lift.w * input.skin.y;
+    } else if joint == 3u {
+        bind_position.y += input.axis_y_right_lift.w * input.skin.y;
+    }
+    let entry = (u32(input.axis_z_pose.w + 0.5) * 6u + joint) * 2u;
+    let rotation = pose_palette.entries[entry];
+    let posed = quat_rotate(rotation, bind_position) + pose_palette.entries[entry + 1u].xyz;
+    let posed_normal = quat_rotate(rotation, input.normal_padding.xyz);
+    let body = mat3x3<f32>(
+        input.axis_x_left_lift.xyz,
+        input.axis_y_right_lift.xyz,
+        input.axis_z_pose.xyz,
+    );
+    let world_position = input.origin_side.xyz + body * posed;
 
     var output: CharacterVertexOutput;
     output.position = project_world(world_position);
-    output.normal = input.normal_padding.xyz;
+    output.normal = body * posed_normal;
     output.material_role = input.position_role.w;
     output.side = input.origin_side.w;
     output.routed = input.visual.x;
