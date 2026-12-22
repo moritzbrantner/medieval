@@ -273,6 +273,7 @@ impl ProvinceDefinitions {
                 settlement_level: definition.settlement.level,
                 buildings: Vec::new(),
                 recruitment_pool: crate::RecruitmentPool::default(),
+                tax_policy: crate::TaxPolicy::default(),
             });
         }
         for army in armies {

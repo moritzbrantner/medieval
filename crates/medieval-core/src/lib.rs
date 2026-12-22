@@ -47,6 +47,10 @@ pub use siege_engine::{
     SiegeEngineKind, SiegeEngineSetup, SiegeEngineStatus, SiegeEngineTarget,
 };
 mod tactical;
+mod taxation;
+pub use taxation::{
+    ProvinceIncome, ProvinceTaxation, TAX_POLICIES, TaxPolicy, TaxPolicyOption, TaxPolicySpec,
+};
 mod tactical_opponent;
 mod tactical_work;
 pub use tactical_work::TacticalWorkCounters;
@@ -142,6 +146,9 @@ pub struct Province {
     /// with every unlocked pool full.
     #[serde(default)]
     pub recruitment_pool: RecruitmentPool,
+    /// Saves from before tax policies load every province at normal taxes.
+    #[serde(default)]
+    pub tax_policy: TaxPolicy,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -672,13 +679,7 @@ impl CampaignState {
         self.provinces
             .iter()
             .filter(|province| province.owner == faction_id)
-            .map(|province| {
-                province
-                    .wealth
-                    .saturating_mul(INCOME_PER_WEALTH)
-                    .saturating_add(province.settlement_level.spec().income_bonus)
-                    .saturating_add(province.building_income_bonus())
-            })
+            .map(|province| province.income().income)
             .fold(0_u32, u32::saturating_add)
     }
 
