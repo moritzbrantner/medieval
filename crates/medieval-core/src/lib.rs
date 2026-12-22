@@ -67,7 +67,6 @@ mod taxation;
 pub use taxation::{
     ProvinceIncome, ProvinceTaxation, TAX_POLICIES, TaxPolicy, TaxPolicyOption, TaxPolicySpec,
 };
-mod tactical_opponent;
 mod tactical_work;
 pub use tactical_work::TacticalWorkCounters;
 mod tactical_result;

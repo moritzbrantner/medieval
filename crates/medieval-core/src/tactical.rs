@@ -12,6 +12,7 @@ mod damage;
 mod error;
 mod geometry;
 mod movement;
+mod opponent;
 mod orders;
 mod setup;
 mod shots;
