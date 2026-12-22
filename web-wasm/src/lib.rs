@@ -5,7 +5,7 @@ use std::{
 
 use medieval_core::{
     BuildingId, CampaignSave, CampaignState, ProvinceConstruction, RecruitmentOption, SettlementUpgradeOption, TacticalBattleResult, TacticalBattleSeed,
-    TreasuryForecast, UnitKind, new_campaign as fresh_campaign,
+    EconomyOverview, UnitKind, new_campaign as fresh_campaign,
 };
 use medieval_core::{ProvinceTaxation, TaxPolicy};
 use serde::Serialize;
@@ -103,12 +103,12 @@ fn campaign_winner() -> Result<Option<String>, String> {
     SESSION.with(|session| Ok(session.borrow().campaign.winner()))
 }
 
-fn treasury_forecast() -> Result<TreasuryForecast, String> {
+fn economy_overview() -> Result<EconomyOverview, String> {
     SESSION.with(|session| {
         let session = session.borrow();
         session
             .campaign
-            .treasury_forecast(&session.player_faction)
+            .economy_overview(&session.player_faction)
             .map_err(|error| error.to_string())
     })
 }
@@ -384,8 +384,8 @@ pub extern "C" fn medieval_campaign_winner() {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn medieval_treasury_forecast() {
-    respond(treasury_forecast());
+pub extern "C" fn medieval_economy_overview() {
+    respond(economy_overview());
 }
 
 #[unsafe(no_mangle)]

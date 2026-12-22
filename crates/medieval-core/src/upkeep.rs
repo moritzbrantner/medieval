@@ -203,6 +203,16 @@ impl CampaignState {
     /// Projects the faction's next owner-turn economy step (income, upkeep,
     /// desertion, replenishment) as if nothing else changes before it.
     pub fn treasury_forecast(&self, faction_id: &str) -> Result<TreasuryForecast, CampaignError> {
+        self.project_turn_start(faction_id)
+            .map(|(_, forecast)| forecast)
+    }
+
+    /// Runs the faction's next owner-turn economy step on a clone and returns
+    /// the projected campaign alongside the step.
+    pub(crate) fn project_turn_start(
+        &self,
+        faction_id: &str,
+    ) -> Result<(CampaignState, TreasuryForecast), CampaignError> {
         let faction_count = self.factions.len();
         let faction_index = self
             .factions
@@ -227,9 +237,10 @@ impl CampaignState {
         projected.active_faction = faction_id.to_owned();
         projected.pending_battle = None;
         projected.pending_tactical_result = None;
-        projected
+        let forecast = projected
             .apply_turn_start()?
-            .ok_or_else(|| CampaignError::FactionNotFound(faction_id.to_owned()))
+            .ok_or_else(|| CampaignError::FactionNotFound(faction_id.to_owned()))?;
+        Ok((projected, forecast))
     }
 
     /// Settles upkeep for the faction's armies after income has been credited.
