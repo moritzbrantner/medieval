@@ -520,3 +520,10 @@ h2 {
     grid-template-columns: 1fr;
   }
 }
+
+.commander-traits {
+  margin: 0 0 0.55rem;
+  padding-left: 1.1rem;
+  color: #d9d0bc;
+  font-size: 0.8rem;
+}

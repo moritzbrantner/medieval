@@ -132,6 +132,7 @@ fn defending_stacks_fight_under_their_best_commander_not_a_sum() {
             id: "france-commander-2".into(),
             name: "Reserve Captain".into(),
             command: rating(4),
+            ..Commander::default()
         }),
     });
     let report = stacked.resolve_pending_battle(11).unwrap();

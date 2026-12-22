@@ -143,6 +143,8 @@ export async function createWasmInvoke() {
         return callWithString("medieval_province_taxation", args.provinceId);
       case "set_tax_policy":
         return callWithTwoStrings("medieval_set_tax_policy", args.provinceId, args.policy);
+      case "province_commanders":
+        return callWithString("medieval_province_commanders", args.provinceId);
       case "construction_options":
         return callWithString("medieval_construction_options", args.provinceId);
       case "queue_construction":

@@ -1,0 +1,45 @@
+{
+  "schemaVersion": 1,
+  "traits": [
+    {
+      "id": "aggressive",
+      "name": "Aggressive",
+      "category": "attack",
+      "description": "Presses every assault before the enemy can settle.",
+      "trigger": { "stat": "attackVictories", "atLeast": 2 },
+      "effect": { "kind": "autoResolvePercent", "percent": 8, "when": "attacking" }
+    },
+    {
+      "id": "steadfast",
+      "name": "Steadfast",
+      "category": "defense",
+      "description": "Holds ground that others would abandon.",
+      "trigger": { "stat": "defenseVictories", "atLeast": 2 },
+      "effect": { "kind": "autoResolvePercent", "percent": 8, "when": "defending" }
+    },
+    {
+      "id": "master-of-horse",
+      "name": "Master of Horse",
+      "category": "cavalry",
+      "description": "Knows when to loose the knights.",
+      "trigger": { "stat": "cavalryVictories", "atLeast": 2 },
+      "effect": { "kind": "autoResolvePercent", "percent": 10, "when": "cavalryShare" }
+    },
+    {
+      "id": "inspiring",
+      "name": "Inspiring",
+      "category": "morale",
+      "description": "Soldiers stand firmer where this banner flies.",
+      "trigger": { "stat": "victories", "atLeast": 3 },
+      "effect": { "kind": "commandBonus", "points": 1 }
+    },
+    {
+      "id": "shaken",
+      "name": "Shaken",
+      "category": "morale",
+      "description": "Repeated defeat has cost the men's trust.",
+      "trigger": { "stat": "defeats", "atLeast": 2 },
+      "effect": { "kind": "commandBonus", "points": -1 }
+    }
+  ]
+}

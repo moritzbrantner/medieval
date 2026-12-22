@@ -3,8 +3,8 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    BattleSide, CampaignError, CampaignState, TacticalArmyResult, TacticalBattleResult,
-    TacticalUnitSeed,
+    BattleSide, CampaignError, CampaignState, CommanderBattleOutcome, CommanderFate,
+    TacticalArmyResult, TacticalBattleResult, TacticalUnitSeed, commander_progression,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -15,6 +15,10 @@ pub struct TacticalCampaignReport {
     pub retreats: Vec<TacticalCampaignRetreat>,
     pub surrenders: Vec<TacticalCampaignSurrender>,
     pub campaign_winner: Option<String>,
+    /// Death, experience and traits for each commander in the battle;
+    /// reports from before commander progression carry none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub commanders: Vec<CommanderBattleOutcome>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -135,12 +139,27 @@ impl CampaignState {
         }
         next.pending_battle = None;
         next.pending_tactical_result = None;
+        let mut commanders = std::mem::take(&mut next.pending_commander_outcomes);
+        for outcome in &mut commanders {
+            if outcome.fate == CommanderFate::Survived
+                && surrenders
+                    .iter()
+                    .any(|surrender| surrender.source_army_id == outcome.army_id)
+            {
+                outcome.fate = CommanderFate::Captured;
+                next.log.push(format!(
+                    "Turn {}: {} is captured with his army.",
+                    next.turn, outcome.commander_name
+                ));
+            }
+        }
         let report = TacticalCampaignReport {
             result: result.clone(),
             captured_province,
             retreats,
             surrenders,
             campaign_winner: next.winner(),
+            commanders,
         };
         report.validate_for_campaign(&next)?;
         next.tactical_battle_reports.push(report.clone());
@@ -270,6 +289,14 @@ impl TacticalCampaignReport {
                 && !surviving_roster(army).is_empty()
                 && !resolved.contains(army.source_army_id.as_str())
         }) {
+            return Err(CampaignError::TacticalResultMismatch);
+        }
+        let surrendered: BTreeSet<&str> = self
+            .surrenders
+            .iter()
+            .map(|surrender| surrender.source_army_id.as_str())
+            .collect();
+        if !commander_progression::validate_outcomes(&self.result, &self.commanders, &surrendered) {
             return Err(CampaignError::TacticalResultMismatch);
         }
         Ok(())

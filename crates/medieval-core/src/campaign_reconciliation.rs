@@ -48,6 +48,7 @@ impl CampaignState {
                 }
             }
         }
+        next.pending_commander_outcomes = next.progress_commanders(result);
         next.armies.retain(|army| {
             !result.armies.iter().any(|source| {
                 source.source_army_id == army.id
