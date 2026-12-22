@@ -36,7 +36,7 @@ const onlineButton = document.querySelector("#open-online");
 let campaign;
 let playerFaction;
 let campaignWinner;
-let treasuryForecast;
+let economy;
 let selectedProvinceId;
 let selectedArmyId;
 let legalDestinationIds = [];
@@ -92,7 +92,7 @@ function renderSummary() {
 }
 
 function forecastText() {
-  const forecast = treasuryForecast;
+  const forecast = economy?.forecast;
   if (!forecast || campaignWinner) return "";
   const replenish = forecast.replenishmentCost ? `, −${forecast.replenishmentCost} replenishment` : "";
   const deserters = forecast.desertions.reduce((total, line) => total + line.deserters, 0);
@@ -100,6 +100,109 @@ function forecastText() {
     ? ` · Unpaid upkeep ${forecast.upkeepUnpaid}: ${deserters} soldiers will desert`
     : "";
   return ` · Next turn: +${forecast.income} income, −${forecast.upkeepPaid} upkeep${replenish} → ${forecast.treasuryAfter} gold${desertion}`;
+}
+
+const economySection = document.querySelector("#economy");
+const economyDetail = document.querySelector("#economy-detail");
+
+function economyRow(label, amount, title, lines = []) {
+  const head = document.createElement(lines.length ? "summary" : "div");
+  head.className = "economy-row";
+  head.title = title;
+  const name = document.createElement("span");
+  name.textContent = label;
+  const value = document.createElement("strong");
+  value.textContent = amount;
+  head.append(name, value);
+  if (!lines.length) return head;
+
+  const details = document.createElement("details");
+  details.className = "economy-drilldown";
+  const list = document.createElement("ul");
+  for (const text of lines) {
+    const item = document.createElement("li");
+    item.textContent = text;
+    list.append(item);
+  }
+  details.append(head, list);
+  return details;
+}
+
+function turnLabel(turn) {
+  return turn <= economy.forecast.turn ? `turn ${turn} (next turn)` : `turn ${turn}`;
+}
+
+function renderEconomy() {
+  economySection.hidden = !economy || Boolean(campaignWinner);
+  economyDetail.replaceChildren();
+  if (economySection.hidden) return;
+
+  const { forecast } = economy;
+  const rows = [
+    economyRow("Now", `${economy.treasury} gold`, "Gold in the treasury now."),
+    economyRow(
+      "Income",
+      `+${forecast.income}`,
+      `Provincial income credited at the start of turn ${forecast.turn}, including construction that completes then.`,
+      economy.incomeSources.map((source) =>
+        `${provinceName(source.provinceId)} ${source.income}: wealth ${source.wealthIncome} + settlement ${source.settlementBonus} + buildings ${source.buildingBonus}, taxed at ${source.incomePercent}%`),
+    ),
+    economyRow(
+      "Upkeep",
+      `−${forecast.upkeepPaid}`,
+      `Army upkeep owed: ${forecast.upkeepDue} gold, paid from the treasury after income.`,
+      forecast.upkeep.map((line) => `${line.armyId}: ${line.soldiers} ${line.unit} · ${line.upkeep}`),
+    ),
+  ];
+  if (forecast.upkeepUnpaid) {
+    const desertion = economyRow(
+      "Unpaid upkeep",
+      `${forecast.upkeepUnpaid}`,
+      "Upkeep the treasury cannot cover; every formation loses soldiers to desertion.",
+      [
+        ...forecast.desertions.map((line) => `${line.armyId}: ${line.deserters} ${line.unit} desert, ${line.remaining} remain`),
+        ...forecast.disbandedArmies.map((armyId) => `${armyId} disbands`),
+      ],
+    );
+    desertion.classList.add("economy-warning");
+    rows.push(desertion);
+  }
+  if (forecast.replenishmentCost) {
+    rows.push(economyRow(
+      "Replenishment",
+      `−${forecast.replenishmentCost}`,
+      "Depleted formations in friendly provinces refill towards their establishment.",
+      forecast.replenishment.map((line) => `${line.armyId}: +${line.soldiers} ${line.unit} · ${line.cost}`),
+    ));
+  }
+  const projected = economyRow(
+    `Turn ${forecast.turn}`,
+    `${forecast.treasuryAfter} gold`,
+    "Projected treasury after next turn's income, upkeep and replenishment.",
+  );
+  projected.classList.add("economy-total");
+  rows.push(projected);
+
+  const committed = document.createElement("p");
+  committed.className = "economy-subhead";
+  committed.textContent = "Committed (already paid)";
+  rows.push(committed);
+  rows.push(economyRow(
+    "Construction",
+    `${economy.constructionCommitted}`,
+    "Gold already spent on buildings and settlement upgrades still under way.",
+    economy.construction.map((line) => `${line.label} in ${provinceName(line.provinceId)} · ${line.cost} · ready ${turnLabel(line.readyOnTurn)}`),
+  ));
+  rows.push(economyRow(
+    "Recruitment",
+    economy.recruitmentUpkeep
+      ? `${economy.recruitmentCommitted} · +${economy.recruitmentUpkeep}/turn`
+      : `${economy.recruitmentCommitted}`,
+    "Gold already spent on recruits still training, and the upkeep they will owe once they arrive.",
+    economy.recruitment.map((line) => `${line.soldiers} ${line.label} in ${provinceName(line.provinceId)} · ${line.cost} · ready ${turnLabel(line.readyOnTurn)} · upkeep ${line.upkeep}`),
+  ));
+
+  economyDetail.append(...rows);
 }
 
 function renderCampaignOutcome() {
@@ -692,6 +795,7 @@ function syncCampaignActions() {
 
 function renderCampaign() {
   renderSummary();
+  renderEconomy();
   renderCampaignOutcome();
   renderMap();
   renderProvinceDetail();
@@ -725,12 +829,12 @@ function clearMovementSelection() {
 
 async function refreshCampaignWinner() {
   campaignWinner = invoke ? await invoke("campaign_winner") : undefined;
-  await refreshTreasuryForecast();
+  await refreshEconomy();
 }
 
-async function refreshTreasuryForecast() {
-  treasuryForecast = invoke && campaign && !campaignWinner
-    ? await invoke("treasury_forecast")
+async function refreshEconomy() {
+  economy = invoke && campaign && !campaignWinner
+    ? await invoke("economy_overview")
     : undefined;
 }
 
@@ -785,7 +889,7 @@ async function ensureCampaignLoaded() {
   playerFactionSelect.value = playerFaction;
   selectedProvinceId = campaign.provinces.find((province) => province.owner === playerFaction)?.id
     ?? campaign.provinces[0]?.id;
-  await Promise.all([refreshRecruitmentOptions(), refreshTreasuryForecast()]);
+  await Promise.all([refreshRecruitmentOptions(), refreshEconomy()]);
   renderCampaign();
 }
 
@@ -1021,7 +1125,7 @@ async function loadCampaign() {
     clearMovementSelection();
     selectedProvinceId = campaign.provinces.find((province) => province.owner === playerFaction)?.id
       ?? campaign.provinces[0]?.id;
-    await Promise.all([refreshRecruitmentOptions(), refreshTreasuryForecast()]);
+    await Promise.all([refreshRecruitmentOptions(), refreshEconomy()]);
     renderCampaign();
     setSaveStatus(`Loaded ${campaign.year}, turn ${campaign.turn}.`);
   } catch (error) {

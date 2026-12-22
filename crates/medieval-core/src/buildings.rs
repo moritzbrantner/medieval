@@ -280,7 +280,7 @@ impl Province {
     }
 }
 
-fn building_level_label(building: BuildingId, level: u8) -> String {
+pub(crate) fn building_level_label(building: BuildingId, level: u8) -> String {
     building
         .level(level)
         .map_or_else(|| building.label().to_owned(), |spec| spec.label.to_owned())
