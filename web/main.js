@@ -36,6 +36,7 @@ const onlineButton = document.querySelector("#open-online");
 let campaign;
 let playerFaction;
 let campaignWinner;
+let treasuryForecast;
 let selectedProvinceId;
 let selectedArmyId;
 let legalDestinationIds = [];
@@ -86,7 +87,18 @@ function renderSummary() {
     : campaign.activeFaction === playerFaction
       ? " · Your turn"
       : " · Opponent turn";
-  summary.textContent = `${campaign.year} · Turn ${campaign.turn} · ${faction?.name ?? campaign.activeFaction}${treasury}${battleSuffix}${turnOwner}`;
+  summary.textContent = `${campaign.year} · Turn ${campaign.turn} · ${faction?.name ?? campaign.activeFaction}${treasury}${battleSuffix}${turnOwner}${forecastText()}`;
+}
+
+function forecastText() {
+  const forecast = treasuryForecast;
+  if (!forecast || campaignWinner) return "";
+  const replenish = forecast.replenishmentCost ? `, −${forecast.replenishmentCost} replenishment` : "";
+  const deserters = forecast.desertions.reduce((total, line) => total + line.deserters, 0);
+  const desertion = forecast.upkeepUnpaid
+    ? ` · Unpaid upkeep ${forecast.upkeepUnpaid}: ${deserters} soldiers will desert`
+    : "";
+  return ` · Next turn: +${forecast.income} income, −${forecast.upkeepPaid} upkeep${replenish} → ${forecast.treasuryAfter} gold${desertion}`;
 }
 
 function renderCampaignOutcome() {
@@ -661,6 +673,13 @@ function clearMovementSelection() {
 
 async function refreshCampaignWinner() {
   campaignWinner = invoke ? await invoke("campaign_winner") : undefined;
+  await refreshTreasuryForecast();
+}
+
+async function refreshTreasuryForecast() {
+  treasuryForecast = invoke && campaign && !campaignWinner
+    ? await invoke("treasury_forecast")
+    : undefined;
 }
 
 async function refreshRecruitmentOptions() {
@@ -711,7 +730,7 @@ async function ensureCampaignLoaded() {
   playerFactionSelect.value = playerFaction;
   selectedProvinceId = campaign.provinces.find((province) => province.owner === playerFaction)?.id
     ?? campaign.provinces[0]?.id;
-  await refreshRecruitmentOptions();
+  await Promise.all([refreshRecruitmentOptions(), refreshTreasuryForecast()]);
   renderCampaign();
 }
 
@@ -947,7 +966,7 @@ async function loadCampaign() {
     clearMovementSelection();
     selectedProvinceId = campaign.provinces.find((province) => province.owner === playerFaction)?.id
       ?? campaign.provinces[0]?.id;
-    await refreshRecruitmentOptions();
+    await Promise.all([refreshRecruitmentOptions(), refreshTreasuryForecast()]);
     renderCampaign();
     setSaveStatus(`Loaded ${campaign.year}, turn ${campaign.turn}.`);
   } catch (error) {

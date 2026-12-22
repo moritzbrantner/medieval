@@ -379,6 +379,7 @@ mod tests {
             knights: 2,
             moved_this_turn: false,
             commander: None,
+            establishment: Default::default(),
         });
         campaign.armies.reverse();
         campaign

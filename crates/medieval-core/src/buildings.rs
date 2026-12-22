@@ -668,8 +668,8 @@ mod tests {
         );
         assert!(campaign.construction_queue.is_empty());
         // Income on the completion turn already includes the farms:
-        // wealth 11 * 50 + Normandy town 50 + farmland 40.
-        assert_eq!(campaign.factions[0].treasury, 950 + 640);
+        // wealth 11 * 50 + Normandy town 50 + farmland 40, less 340 upkeep.
+        assert_eq!(campaign.factions[0].treasury, 950 + 640 - 340);
 
         let before = campaign.clone();
         campaign.apply_turn_start().unwrap();
