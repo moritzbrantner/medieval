@@ -373,6 +373,46 @@ fn province_commanders(
 }
 
 #[tauri::command]
+fn faction_court(
+    state: State<'_, GameState>,
+    faction_id: String,
+) -> Result<medieval_core::CourtProfile, String> {
+    let session = lock_session(&state)?;
+    session
+        .campaign
+        .faction_court(&faction_id)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn resolve_succession_crisis(
+    state: State<'_, GameState>,
+    claimant_id: String,
+) -> Result<CampaignState, String> {
+    let mut session = lock_session(&state)?;
+    ensure_campaign_running(&session)?;
+    session
+        .campaign
+        .resolve_succession_crisis(&claimant_id)
+        .map_err(|error| error.to_string())?;
+    Ok(session.campaign.clone())
+}
+
+#[tauri::command]
+fn designate_heir(
+    state: State<'_, GameState>,
+    character_id: String,
+) -> Result<CampaignState, String> {
+    let mut session = lock_session(&state)?;
+    ensure_campaign_running(&session)?;
+    session
+        .campaign
+        .designate_heir(&character_id)
+        .map_err(|error| error.to_string())?;
+    Ok(session.campaign.clone())
+}
+
+#[tauri::command]
 fn construction_options(
     state: State<'_, GameState>,
     province_id: String,
@@ -558,6 +598,9 @@ pub fn run() {
             province_taxation,
             set_tax_policy,
             province_commanders,
+            faction_court,
+            resolve_succession_crisis,
+            designate_heir,
             construction_options,
             queue_construction,
             resolve_pending_battle,

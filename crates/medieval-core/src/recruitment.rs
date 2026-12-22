@@ -288,6 +288,11 @@ impl CampaignState {
                 active_faction: self.active_faction.clone(),
             });
         }
+        if self.in_succession_crisis(&self.active_faction) {
+            return Err(CampaignError::SuccessionCrisis(
+                self.faction_name(&self.active_faction),
+            ));
+        }
         if !province.unlocks_unit(unit) {
             return Err(CampaignError::UnitLocked {
                 province: province.name.clone(),
@@ -545,6 +550,7 @@ mod tests {
         let mut document: serde_json::Value =
             serde_json::from_str(&save.to_json().unwrap()).unwrap();
         document["schemaVersion"] = serde_json::json!(4);
+        crate::save::remove_courts(&mut document);
         for province in document["campaign"]["provinces"].as_array_mut().unwrap() {
             province.as_object_mut().unwrap().remove("recruitmentPool");
         }

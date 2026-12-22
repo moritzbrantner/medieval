@@ -21,7 +21,10 @@ use crate::CampaignState;
 /// Version 8 adds commander experience, service records, traits and battle
 /// outcomes; older versions must not contain them and their commanders load
 /// with no experience or traits.
-pub const CAMPAIGN_SAVE_SCHEMA_VERSION: u32 = 8;
+/// Version 9 adds faction courts (ruler, heirs, courtiers and succession
+/// crises); older versions must not contain them and load with the faction's
+/// strongest commander as ruler, or a regent when it has none.
+pub const CAMPAIGN_SAVE_SCHEMA_VERSION: u32 = 9;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -115,6 +118,14 @@ impl CampaignSave {
                 }
             }
         }
+        let declares_courts = raw
+            .pointer("/campaign/factions")
+            .and_then(serde_json::Value::as_array)
+            .is_some_and(|factions| {
+                factions
+                    .iter()
+                    .any(|faction| faction.get("court").is_some())
+            });
         let armies_without_establishment: HashSet<String> = raw
             .pointer("/campaign/armies")
             .and_then(serde_json::Value::as_array)
@@ -151,6 +162,12 @@ impl CampaignSave {
                 header.schema_version
             ));
         }
+        if header.schema_version < 9 && declares_courts {
+            return invalid(format!(
+                "version {} cannot contain faction courts",
+                header.schema_version
+            ));
+        }
         if header.schema_version < 5 {
             for province in &mut save.campaign.provinces {
                 province.recruitment_pool = province.full_recruitment_pool();
@@ -165,6 +182,9 @@ impl CampaignSave {
                     army.establishment = army.current_establishment();
                 }
             }
+        }
+        if header.schema_version < 9 {
+            save.campaign.migrate_legacy_courts();
         }
         save.schema_version = CAMPAIGN_SAVE_SCHEMA_VERSION;
         save.validate()?;
@@ -264,9 +284,16 @@ impl CampaignSave {
                 .armies
                 .iter()
                 .filter_map(|army| army.commander.as_ref())
+                .chain(
+                    campaign
+                        .factions
+                        .iter()
+                        .flat_map(|faction| faction.court.courtiers.iter()),
+                )
                 .map(|commander| commander.id.as_str()),
-            "commander",
+            "character",
         )?;
+        campaign.validate_courts().or_else(invalid)?;
         for army in &campaign.armies {
             if !faction_ids.contains(army.owner.as_str()) {
                 return invalid(format!(
@@ -673,6 +700,14 @@ fn unique_ids<'a>(
 
 fn invalid<T>(message: impl Into<String>) -> Result<T, SaveError> {
     Err(SaveError::InvalidState(message.into()))
+}
+
+/// Removes faction courts from a save document relabeled as pre-schema 9.
+#[cfg(test)]
+pub(crate) fn remove_courts(document: &mut serde_json::Value) {
+    for faction in document["campaign"]["factions"].as_array_mut().unwrap() {
+        faction.as_object_mut().unwrap().remove("court");
+    }
 }
 
 #[cfg(test)]
