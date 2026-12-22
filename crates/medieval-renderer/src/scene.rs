@@ -6,7 +6,10 @@ use medieval_core::{
     TacticalTerrain, TacticalTerrainCell, UnitKind,
 };
 
-use crate::{AtmospherePackage, AtmosphereProfile, Camera3d, terrain::terrain_height_mm};
+use crate::{
+    AtmospherePackage, AtmosphereProfile, Camera3d,
+    terrain::{GroundHeights, terrain_height_mm},
+};
 
 const SOLDIER_SPACING_MM: f32 = 900.0;
 const SOLDIER_CENTER_Y_MM: f32 = 900.0;
@@ -283,6 +286,7 @@ impl BattleRenderSnapshot {
     pub fn capture(battle: &TacticalBattle, view: &RenderViewState) -> Self {
         let battlefield = battle.battlefield();
         let terrain = battle.terrain();
+        let ground = GroundHeights::new(terrain, battlefield);
         let units = battle
             .units()
             .iter()
@@ -311,8 +315,7 @@ impl BattleRenderSnapshot {
                     order_preview: view.has_order_preview(unit.id()),
                     terrain_elevation_mm,
                     soldier_centers_mm: soldier_centers(
-                        terrain,
-                        battlefield,
+                        &ground,
                         unit.position(),
                         unit.soldiers(),
                         unit.frontage_slots(),
@@ -406,8 +409,7 @@ impl BattleRenderSnapshot {
 }
 
 fn soldier_centers(
-    terrain: TacticalTerrain,
-    battlefield: FlatBattlefield,
+    ground: &GroundHeights,
     position: BattlePoint,
     soldiers: u16,
     frontage_slots: u16,
@@ -423,15 +425,7 @@ fn soldier_centers(
             let rank = index / frontage;
             let x = position.x_mm as f32 + (file as f32 - center_file) * SOLDIER_SPACING_MM;
             let z = position.y_mm as f32 + (rank as f32 - center_rank) * SOLDIER_SPACING_MM;
-            let terrain_point = BattlePoint::new(
-                x.round().clamp(0.0, battlefield.width_mm as f32) as u32,
-                z.round().clamp(0.0, battlefield.depth_mm as f32) as u32,
-            );
-            [
-                x,
-                terrain_height_mm(terrain, battlefield, terrain_point) as f32 + SOLDIER_CENTER_Y_MM,
-                z,
-            ]
+            [x, ground.at(x, z) + SOLDIER_CENTER_Y_MM, z]
         })
         .collect()
 }
@@ -564,7 +558,12 @@ mod tests {
     fn soldier_centers_follow_the_terrain_surface() {
         let battlefield = FlatBattlefield::new(100_000, 100_000);
         let terrain = TacticalTerrain::battlefield_foundation();
-        let centers = soldier_centers(terrain, battlefield, BattlePoint::new(50_000, 50_000), 1, 1);
+        let centers = soldier_centers(
+            &GroundHeights::new(terrain, battlefield),
+            BattlePoint::new(50_000, 50_000),
+            1,
+            1,
+        );
         assert_eq!(centers.len(), 1);
         assert_eq!(
             centers[0][1],

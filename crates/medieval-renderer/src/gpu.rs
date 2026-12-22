@@ -15,11 +15,12 @@ use crate::{
     heraldry::{HeraldryPackage, side_index},
     soldier_motion::{
         AnimationState, POSE_PALETTE_BLOCKS, PosePaletteUniform, SoldierPresentation, SoldierRig,
-        combat_stance, engagement_approach, fallen_soldiers, present_soldier, soldier_animation,
-        unit_animation,
+        UnitFooting, combat_stance, engagement_approach, fallen_soldiers, present_soldier,
+        soldier_animation, unit_animation,
     },
     terrain::{
-        TERRAIN_GRID_SIZE, terrain_cell_bounds_mm, terrain_cell_height_mm, terrain_height_mm,
+        GroundHeights, TERRAIN_GRID_SIZE, terrain_cell_bounds_mm, terrain_cell_height_mm,
+        terrain_height_mm,
     },
     vegetation::DEFAULT_VIEWPORT_ASPECT,
     vfx::{VfxBudget, VfxStats, select_battle_vfx},
@@ -796,6 +797,8 @@ pub struct GpuBattleRenderer {
     terrain: TacticalTerrain,
     depth_target: RefCell<Option<DepthTarget>>,
     vegetation: VegetationLayer,
+    /// Instance buffers reused by every snapshot upload.
+    instances: GpuSceneInstances,
     vegetation_stats: VegetationStats,
     vfx_budget: VfxBudget,
     vfx_stats: VfxStats,
@@ -962,6 +965,7 @@ impl GpuBattleRenderer {
             terrain,
             depth_target: RefCell::new(None),
             vegetation: VegetationLayer::project(terrain, battlefield, &[]),
+            instances: GpuSceneInstances::default(),
             vegetation_stats: VegetationStats::default(),
             vfx_budget: VfxBudget::default(),
             vfx_stats: VfxStats::default(),
@@ -988,13 +992,15 @@ impl GpuBattleRenderer {
                 &snapshot.forest_cells,
             );
         }
-        let instances = gpu_instances(
+        let mut instances = std::mem::take(&mut self.instances);
+        gpu_instances(
             snapshot,
             &self.rigs,
             &self.heraldry,
             &self.vegetation,
             self.viewport_aspect.get(),
             self.vfx_budget,
+            &mut instances,
         );
         self.vegetation_stats = instances.vegetation;
         self.vfx_stats = instances.vfx;
@@ -1018,6 +1024,7 @@ impl GpuBattleRenderer {
         {
             batch.upload(device, queue, character_instances);
         }
+        self.instances = instances;
         self.instance_count = self.world_instance_count
             + u32::from(self.terrain_batch.vertex_count > 0)
             + self
@@ -1171,6 +1178,7 @@ impl GpuBattleRenderer {
     }
 }
 
+#[derive(Default)]
 struct GpuSceneInstances {
     world: Vec<GpuWorldInstance>,
     characters: [Vec<GpuCharacterInstance>; 3],
@@ -1219,6 +1227,8 @@ fn create_sky_pipeline(
     })
 }
 
+/// Rebuilds `instances` from `snapshot`, keeping its buffers: they reach
+/// megabytes in large battles and are refilled every frame.
 fn gpu_instances(
     snapshot: &BattleRenderSnapshot,
     rigs: &[SoldierRig; 3],
@@ -1226,7 +1236,16 @@ fn gpu_instances(
     vegetation: &VegetationLayer,
     viewport_aspect: f32,
     vfx_budget: VfxBudget,
-) -> GpuSceneInstances {
+    instances: &mut GpuSceneInstances,
+) {
+    let GpuSceneInstances {
+        world,
+        characters,
+        vegetation: vegetation_stats,
+        vfx: vfx_stats,
+    } = instances;
+    world.clear();
+    characters.iter_mut().for_each(Vec::clear);
     let heraldry_codes = heraldry.side_codes(&snapshot.side_presentation);
     let deployment_capacity = (2 * TERRAIN_GRID_SIZE) as usize;
     let forest_capacity = vegetation.max_instances();
@@ -1243,7 +1262,7 @@ fn gpu_instances(
             + siege.towers.len()
             + siege.objectives.len()
     });
-    let mut world = Vec::with_capacity(
+    world.reserve(
         1 + deployment_capacity
             + forest_capacity
             + river_capacity
@@ -1263,7 +1282,7 @@ fn gpu_instances(
         }
     }
     // Trees decorate core forest cells; cover and movement stay core rules.
-    let vegetation_stats = vegetation.select_into(snapshot.camera, viewport_aspect, &mut world);
+    *vegetation_stats = vegetation.select_into(snapshot.camera, viewport_aspect, world);
     // Roads and ford stakes only decorate core profile data; passability
     // and movement stay core rules.
     for cell in &snapshot.road_cells {
@@ -1373,7 +1392,7 @@ fn gpu_instances(
         }
     }
 
-    let mut characters = [Vec::new(), Vec::new(), Vec::new()];
+    let ground = GroundHeights::new(snapshot.terrain, snapshot.battlefield);
     for unit in &snapshot.units {
         // Core unit kind is the only classification input for the archetype.
         let archetype = match unit.unit_kind {
@@ -1396,19 +1415,8 @@ fn gpu_instances(
                 .and_then(|target| engagement_approach(unit, target))
         });
         let animation = unit_animation(unit, combat_stance(unit, targeted), approach);
-        let heading = animation.gait.heading;
-        let rig = &rigs[archetype];
-        let present = |state, center, phase| {
-            present_soldier(
-                snapshot.terrain,
-                snapshot.battlefield,
-                rig,
-                heading,
-                state,
-                center,
-                phase,
-            )
-        };
+        let footing = UnitFooting::new(&ground, &rigs[archetype], animation.gait.heading);
+        let present = |state, center, phase| present_soldier(&footing, state, center, phase);
         characters[archetype].extend(unit.soldier_centers_mm.iter().enumerate().map(
             |(index, center)| {
                 let (state, phase) = soldier_animation(unit, animation, snapshot.tick, index);
@@ -1451,14 +1459,7 @@ fn gpu_instances(
 
     // Battle VFX only project core-reported shots, contacts, movement and
     // gate integrity; they never feed back into core rules.
-    let vfx = select_battle_vfx(snapshot, viewport_aspect, vfx_budget, &mut world);
-
-    GpuSceneInstances {
-        world,
-        characters,
-        vegetation: vegetation_stats,
-        vfx,
-    }
+    *vfx_stats = select_battle_vfx(snapshot, viewport_aspect, vfx_budget, world);
 }
 
 fn create_world_pipeline(
@@ -1666,6 +1667,7 @@ mod tests {
         snapshot: &BattleRenderSnapshot,
         heraldry: &HeraldryPackage,
     ) -> GpuSceneInstances {
+        let mut instances = GpuSceneInstances::default();
         gpu_instances(
             snapshot,
             &test_rigs(),
@@ -1673,7 +1675,9 @@ mod tests {
             &test_vegetation(snapshot),
             DEFAULT_VIEWPORT_ASPECT,
             VfxBudget::FULL,
-        )
+            &mut instances,
+        );
+        instances
     }
 
     fn vegetation_instance_count(snapshot: &BattleRenderSnapshot) -> usize {
