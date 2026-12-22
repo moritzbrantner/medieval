@@ -383,6 +383,10 @@ fn saves_preserve_reports_and_reject_unsupported_legacy_claims_or_corrupt_surren
     let save = CampaignSave::from_campaign(campaign, "england").unwrap();
     let mut document = serde_json::to_value(&save).unwrap();
     document["schemaVersion"] = serde_json::json!(1);
+    document["campaign"]
+        .as_object_mut()
+        .unwrap()
+        .remove("diplomacy");
     for province in document["campaign"]["provinces"].as_array_mut().unwrap() {
         let province = province.as_object_mut().unwrap();
         province.remove("settlementLevel");

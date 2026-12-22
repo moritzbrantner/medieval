@@ -24,11 +24,16 @@ pub use commander_progression::{
     commander_trait, commander_traits,
 };
 mod deployment;
+mod diplomacy;
 mod economy;
 pub use charge::CavalryChargeState;
 pub use commander::{
     AUTO_RESOLVE_PERCENT_PER_COMMAND, CommandRating, CommandRatingOutOfRange, Commander,
     MAX_COMMAND_RATING, MORALE_SHOCK_REDUCTION_PERCENT_PER_COMMAND,
+};
+pub use diplomacy::{
+    CounterpartDiplomacy, Diplomacy, DiplomacyError, DiplomaticCommand, DiplomaticProposal,
+    DiplomaticRelation, DiplomaticStatus, FactionDiplomacy, MAX_PEACE_TRIBUTE, ProposalTerms,
 };
 pub use economy::{ConstructionCommitment, EconomyOverview, RecruitmentCommitment};
 mod formation_orders;
@@ -150,6 +155,10 @@ pub struct CampaignState {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub construction_queue: Vec<ConstructionOrder>,
     pub battle_reports: Vec<BattleReport>,
+    /// Committed bilateral relations and private proposals. Saves before
+    /// schema 10 load with every faction pair at war.
+    #[serde(default)]
+    pub diplomacy: Diplomacy,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tactical_battle_reports: Vec<TacticalCampaignReport>,
     pub log: Vec<String>,
@@ -314,6 +323,7 @@ pub enum CampaignError {
         active_faction: String,
     },
     ArmyAlreadyMoved(String),
+    Diplomacy(DiplomacyError),
     BattlePending,
     NoPendingBattle,
     InvalidTacticalResult(String),
@@ -406,6 +416,7 @@ impl fmt::Display for CampaignError {
             Self::ArmyAlreadyMoved(army_id) => {
                 write!(formatter, "army {army_id} has already moved this turn")
             }
+            Self::Diplomacy(error) => error.fmt(formatter),
             Self::BattlePending => {
                 write!(formatter, "resolve the pending battle before continuing")
             }
@@ -557,7 +568,13 @@ impl CampaignState {
         }
 
         let province = self.province(&army.province)?;
-        Ok(province.neighbors.clone())
+        let mut destinations = Vec::new();
+        for neighbor in &province.neighbors {
+            if self.may_enter(&army.owner, &self.province(neighbor)?.owner) {
+                destinations.push(neighbor.clone());
+            }
+        }
+        Ok(destinations)
     }
 
     pub fn move_army(&mut self, army_id: &str, destination: &str) -> Result<(), CampaignError> {
@@ -608,6 +625,13 @@ impl CampaignState {
         let source_name = source.name.clone();
         let destination_name = destination_province.name.clone();
         let destination_owner = destination_province.owner.clone();
+        if !self.may_enter(&army_owner, &destination_owner) {
+            return Err(DiplomacyError::NotAtWar {
+                faction: self.faction_name(&army_owner),
+                target: self.faction_name(&destination_owner),
+            }
+            .into());
+        }
 
         self.armies[army_index].moved_this_turn = true;
 
@@ -902,6 +926,7 @@ pub fn new_campaign_with_province_definitions(
             },
         },
     ];
+    let diplomacy = Diplomacy::all_at_war(&factions);
     let mut provinces = definitions.build_provinces(&factions, &armies)?;
     for province in &mut provinces {
         province.recruitment_pool = province.full_recruitment_pool();
@@ -920,6 +945,7 @@ pub fn new_campaign_with_province_definitions(
         settlement_upgrades: Vec::new(),
         construction_queue: Vec::new(),
         battle_reports: Vec::new(),
+        diplomacy,
         tactical_battle_reports: Vec::new(),
         log: vec!["The campaign begins in 1087.".into()],
     })

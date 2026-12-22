@@ -1,4 +1,5 @@
 import { openCampaignBattle } from "./native-battle.js";
+import { renderDiplomacy } from "./diplomacy.js";
 
 const invoke = window.__TAURI__?.core?.invoke;
 const views = {
@@ -29,6 +30,7 @@ const saveCampaignButton = document.querySelector("#save-campaign");
 const loadCampaignButton = document.querySelector("#load-campaign");
 const saveStatus = document.querySelector("#save-status");
 const errorBox = document.querySelector("#error");
+const diplomacyDetail = document.querySelector("#diplomacy-detail");
 const endTurnButton = document.querySelector("#end-turn");
 const newCampaignButton = document.querySelector("#new-campaign");
 const campaignButton = document.querySelector("#open-campaign");
@@ -53,6 +55,7 @@ let pendingSiegeKey;
 let pendingSiegeProfile = null;
 let pendingSiegeEpoch = 0;
 let campaignBusy = false;
+let diplomacy;
 
 function showView(name) {
   for (const [viewName, element] of Object.entries(views)) {
@@ -892,6 +895,36 @@ function renderChronicle() {
   }
 }
 
+function renderDiplomacyPanel() {
+  renderDiplomacy(diplomacyDetail, diplomacy, {
+    busy: campaignBusy || Boolean(campaignWinner),
+    factionName,
+    onCommand: runDiplomaticCommand,
+  });
+}
+
+async function refreshDiplomacy() {
+  diplomacy = invoke && campaign ? await invoke("faction_diplomacy") : undefined;
+}
+
+async function runDiplomaticCommand(command) {
+  if (!invoke || campaignWinner || campaignBusy) return;
+
+  setCampaignBusy(true);
+  errorBox.hidden = true;
+  try {
+    campaign = await invoke("diplomatic_command", { command });
+    await refreshCampaignWinner();
+    clearMovementSelection();
+    await refreshRecruitmentOptions();
+    renderCampaign();
+  } catch (error) {
+    reportError(error);
+  } finally {
+    setCampaignBusy(false);
+  }
+}
+
 function syncCampaignActions() {
   endTurnButton.disabled = campaignBusy
     || Boolean(campaign?.pendingBattle)
@@ -916,6 +949,7 @@ function renderCampaign() {
   renderBattleReport();
   renderCourt();
   renderChronicle();
+  renderDiplomacyPanel();
   syncCampaignActions();
 }
 
@@ -944,6 +978,7 @@ function clearMovementSelection() {
 async function refreshCampaignWinner() {
   campaignWinner = invoke ? await invoke("campaign_winner") : undefined;
   await refreshEconomy();
+  await refreshDiplomacy();
 }
 
 async function refreshEconomy() {
@@ -1004,7 +1039,7 @@ async function ensureCampaignLoaded() {
   playerFactionSelect.value = playerFaction;
   selectedProvinceId = campaign.provinces.find((province) => province.owner === playerFaction)?.id
     ?? campaign.provinces[0]?.id;
-  await Promise.all([refreshRecruitmentOptions(), refreshEconomy()]);
+  await Promise.all([refreshRecruitmentOptions(), refreshEconomy(), refreshDiplomacy()]);
   renderCampaign();
 }
 
@@ -1240,7 +1275,7 @@ async function loadCampaign() {
     clearMovementSelection();
     selectedProvinceId = campaign.provinces.find((province) => province.owner === playerFaction)?.id
       ?? campaign.provinces[0]?.id;
-    await Promise.all([refreshRecruitmentOptions(), refreshEconomy()]);
+    await Promise.all([refreshRecruitmentOptions(), refreshEconomy(), refreshDiplomacy()]);
     renderCampaign();
     setSaveStatus(`Loaded ${campaign.year}, turn ${campaign.turn}.`);
   } catch (error) {

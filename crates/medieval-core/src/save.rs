@@ -24,7 +24,10 @@ use crate::CampaignState;
 /// Version 9 adds faction courts (ruler, heirs, courtiers and succession
 /// crises); older versions must not contain them and load with the faction's
 /// strongest commander as ruler, or a regent when it has none.
-pub const CAMPAIGN_SAVE_SCHEMA_VERSION: u32 = 9;
+/// Version 10 adds bilateral diplomacy (committed relations and private
+/// proposals); older versions must not contain it and load with every faction
+/// pair at war, which is how they played.
+pub const CAMPAIGN_SAVE_SCHEMA_VERSION: u32 = 10;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -134,6 +137,18 @@ impl CampaignSave {
             .filter(|army| army.get("establishment").is_none())
             .filter_map(|army| army.get("id")?.as_str().map(str::to_owned))
             .collect();
+        let declares_diplomacy = raw.pointer("/campaign/diplomacy").is_some();
+        if declares_diplomacy != (header.schema_version >= 10) {
+            return invalid(format!(
+                "version {} {} diplomacy",
+                header.schema_version,
+                if declares_diplomacy {
+                    "cannot contain"
+                } else {
+                    "requires"
+                }
+            ));
+        }
         let mut save: Self = serde_json::from_value(raw)
             .map_err(|error| SaveError::InvalidJson(error.to_string()))?;
         if header.schema_version == 1
@@ -185,6 +200,9 @@ impl CampaignSave {
         }
         if header.schema_version < 9 {
             save.campaign.migrate_legacy_courts();
+        }
+        if header.schema_version < 10 {
+            save.campaign.diplomacy = crate::Diplomacy::all_at_war(&save.campaign.factions);
         }
         save.schema_version = CAMPAIGN_SAVE_SCHEMA_VERSION;
         save.validate()?;
@@ -241,6 +259,10 @@ impl CampaignSave {
                 ));
             }
         }
+        campaign
+            .diplomacy
+            .validate(&campaign.factions, campaign.turn)
+            .or_else(invalid)?;
 
         let province_ids = unique_ids(
             campaign
@@ -351,6 +373,10 @@ impl CampaignSave {
                 || pending.attacker_faction == pending.defender_faction
                 || pending.from_province == pending.target_province
                 || !source.neighbors.contains(&pending.target_province)
+                || campaign
+                    .diplomatic_status(&pending.attacker_faction, &pending.defender_faction)
+                    .ok()
+                    != Some(crate::DiplomaticStatus::War)
             {
                 return invalid("pending battle does not describe a legal hostile movement");
             }

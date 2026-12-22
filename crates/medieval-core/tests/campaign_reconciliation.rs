@@ -299,6 +299,10 @@ fn historical_campaign_saves_default_to_the_unreconciled_phase() {
         serde_json::to_value(CampaignSave::from_campaign(base.clone(), "england").unwrap())
             .unwrap();
     document["schemaVersion"] = serde_json::json!(1);
+    document["campaign"]
+        .as_object_mut()
+        .unwrap()
+        .remove("diplomacy");
     strip_settlement_levels(&mut document, &mut base);
     document["campaign"]
         .as_object_mut()
@@ -437,6 +441,10 @@ fn reconciled_saves_use_the_current_version_and_cannot_be_disguised_as_legacy_do
         medieval_core::CAMPAIGN_SAVE_SCHEMA_VERSION
     );
     document["schemaVersion"] = serde_json::json!(1);
+    document["campaign"]
+        .as_object_mut()
+        .unwrap()
+        .remove("diplomacy");
     strip_settlement_levels(&mut document, &mut save.campaign.clone());
     assert!(
         CampaignSave::from_json(&serde_json::to_string(&document).unwrap())
@@ -453,6 +461,10 @@ fn loading_version_one_preserves_state_and_upgrades_the_next_write_to_the_curren
         serde_json::to_value(CampaignSave::from_campaign(original.clone(), "england").unwrap())
             .unwrap();
     document["schemaVersion"] = serde_json::json!(1);
+    document["campaign"]
+        .as_object_mut()
+        .unwrap()
+        .remove("diplomacy");
     strip_settlement_levels(&mut document, &mut original);
     let upgraded = CampaignSave::from_json(&serde_json::to_string(&document).unwrap()).unwrap();
     assert_eq!(upgraded.campaign, original);
@@ -528,6 +540,10 @@ fn pre_profile_saves_keep_a_staged_field_result_in_a_walled_province() {
     .unwrap();
     document["schemaVersion"] = serde_json::json!(5);
     strip_courts(&mut document, &mut campaign.clone());
+    document["campaign"]
+        .as_object_mut()
+        .unwrap()
+        .remove("diplomacy");
     // Before schema 8 a staged result carried no commander progression.
     document["campaign"]
         .as_object_mut()
@@ -554,5 +570,6 @@ fn pre_profile_saves_keep_a_staged_field_result_in_a_walled_province() {
 
     // A current save cannot reinterpret the staged result.
     document["schemaVersion"] = serde_json::json!(medieval_core::CAMPAIGN_SAVE_SCHEMA_VERSION);
+    document["campaign"]["diplomacy"] = serde_json::to_value(&reloaded.campaign.diplomacy).unwrap();
     assert!(CampaignSave::from_json(&document.to_string()).is_err());
 }

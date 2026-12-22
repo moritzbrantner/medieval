@@ -837,6 +837,10 @@ mod tests {
 
         let mut relabeled = current.clone();
         relabeled["schemaVersion"] = serde_json::json!(3);
+        relabeled["campaign"]
+            .as_object_mut()
+            .unwrap()
+            .remove("diplomacy");
         assert!(CampaignSave::from_json(&relabeled.to_string()).is_err());
 
         let mut queued = relabeled.clone();
