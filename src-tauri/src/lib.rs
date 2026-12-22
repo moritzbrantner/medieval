@@ -361,6 +361,18 @@ fn set_tax_policy(
 }
 
 #[tauri::command]
+fn province_commanders(
+    state: State<'_, GameState>,
+    province_id: String,
+) -> Result<Vec<medieval_core::CommanderProfile>, String> {
+    let session = lock_session(&state)?;
+    session
+        .campaign
+        .province_commanders(&province_id)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
 fn construction_options(
     state: State<'_, GameState>,
     province_id: String,
@@ -545,6 +557,7 @@ pub fn run() {
             queue_settlement_upgrade,
             province_taxation,
             set_tax_policy,
+            province_commanders,
             construction_options,
             queue_construction,
             resolve_pending_battle,

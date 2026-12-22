@@ -506,6 +506,18 @@ fn pre_profile_saves_keep_a_staged_field_result_in_a_walled_province() {
     })
     .unwrap();
     document["schemaVersion"] = serde_json::json!(5);
+    // Before schema 8 a staged result carried no commander progression.
+    document["campaign"]
+        .as_object_mut()
+        .unwrap()
+        .remove("pendingCommanderOutcomes");
+    for army in document["campaign"]["armies"].as_array_mut().unwrap() {
+        if let Some(commander) = army["commander"].as_object_mut() {
+            for field in ["experience", "record", "traits"] {
+                commander.remove(field);
+            }
+        }
+    }
     let migrated = CampaignSave::from_json(&document.to_string()).unwrap();
     let pending = migrated.campaign.pending_battle.as_ref().unwrap();
     assert_eq!(

@@ -18,7 +18,10 @@ use crate::CampaignState;
 /// Version 7 adds army establishments (legal formation strength for
 /// replenishment); older versions load with every formation's establishment
 /// at its current strength.
-pub const CAMPAIGN_SAVE_SCHEMA_VERSION: u32 = 7;
+/// Version 8 adds commander experience, service records, traits and battle
+/// outcomes; older versions must not contain them and their commanders load
+/// with no experience or traits.
+pub const CAMPAIGN_SAVE_SCHEMA_VERSION: u32 = 8;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -137,6 +140,14 @@ impl CampaignSave {
         if header.schema_version < 4 && !save.campaign.construction_queue.is_empty() {
             return invalid(format!(
                 "version {} cannot contain construction orders",
+                header.schema_version
+            ));
+        }
+        if header.schema_version < 8
+            && crate::commander_progression::has_progression_data(&save.campaign)
+        {
+            return invalid(format!(
+                "version {} cannot contain commander progression",
                 header.schema_version
             ));
         }
@@ -269,6 +280,14 @@ impl CampaignSave {
                     army.id, army.province
                 ));
             }
+            if let Some(commander) = &army.commander {
+                commander.validate_progression().or_else(invalid)?;
+            }
+        }
+        if campaign.pending_tactical_result.is_none()
+            && !campaign.pending_commander_outcomes.is_empty()
+        {
+            return invalid("commander battle outcomes require a staged tactical result");
         }
 
         if campaign.pending_tactical_result.is_none()

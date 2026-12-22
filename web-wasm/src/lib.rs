@@ -218,6 +218,16 @@ fn set_tax_policy(province_id: &str, policy: TaxPolicy) -> Result<CampaignState,
     })
 }
 
+fn province_commanders(province_id: &str) -> Result<Vec<medieval_core::CommanderProfile>, String> {
+    SESSION.with(|session| {
+        session
+            .borrow()
+            .campaign
+            .province_commanders(province_id)
+            .map_err(|error| error.to_string())
+    })
+}
+
 fn construction_options(province_id: &str) -> Result<ProvinceConstruction, String> {
     SESSION.with(|session| {
         let session = session.borrow();
@@ -466,6 +476,12 @@ pub unsafe extern "C" fn medieval_set_tax_policy(
             .and_then(|policy| set_tax_policy(&province_id, policy))
     });
     respond(result);
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn medieval_province_commanders(pointer: *const u8, length: usize) {
+    let province_id = unsafe { read_input(pointer, length) };
+    respond(province_id.and_then(|province_id| province_commanders(&province_id)));
 }
 
 #[unsafe(no_mangle)]

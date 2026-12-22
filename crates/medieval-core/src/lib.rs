@@ -14,6 +14,15 @@ mod campaign_reconciliation;
 mod campaign_resolution;
 mod charge;
 mod commander;
+mod commander_progression;
+pub use commander_progression::{
+    CAVALRY_SHARE_PERCENT, COMMANDER_DEATH_CASUALTY_PERCENT, COMMANDER_TRAIT_SCHEMA_VERSION,
+    CommandSource, CommanderBattleOutcome, CommanderFate, CommanderProfile, CommanderRecord,
+    CommanderTraitDefinition, CommanderTraitProfile, EXPERIENCE_LEVEL_THRESHOLDS,
+    EXPERIENCE_PER_BATTLE, EXPERIENCE_PER_CAPTURE, EXPERIENCE_PER_VICTORY, RecordStat,
+    TraitCategory, TraitCondition, TraitEffect, TraitTrigger, commander_battle_fate,
+    commander_trait, commander_traits,
+};
 mod deployment;
 pub use charge::CavalryChargeState;
 pub use commander::{
@@ -120,6 +129,10 @@ pub struct CampaignState {
     pub pending_battle: Option<PendingBattle>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending_tactical_result: Option<TacticalBattleResult>,
+    /// Commander outcomes of the staged tactical result, applied with its
+    /// casualties and moved into the battle report when it finishes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pending_commander_outcomes: Vec<CommanderBattleOutcome>,
     pub recruitment_queue: Vec<RecruitmentOrder>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub settlement_upgrades: Vec<SettlementUpgradeOrder>,
@@ -187,12 +200,12 @@ pub struct Army {
 }
 
 impl Army {
-    /// Command rating of this army's commander, or zero when it has none.
+    /// Effective command of this army's commander, or zero when it has none.
     #[must_use]
     pub fn command_rating(&self) -> CommandRating {
         self.commander
             .as_ref()
-            .map_or(CommandRating::ZERO, |commander| commander.command)
+            .map_or(CommandRating::ZERO, Commander::effective_command)
     }
 }
 
@@ -790,6 +803,7 @@ pub fn new_campaign_with_province_definitions(
                 id: "england-commander-1".into(),
                 name: "Sir Hugh of Ashford".into(),
                 command: STARTING_COMMAND_RATING,
+                ..Commander::default()
             }),
             establishment: ArmyEstablishment {
                 levy: 120,
@@ -811,6 +825,7 @@ pub fn new_campaign_with_province_definitions(
                 id: "france-commander-1".into(),
                 name: "Gautier de Vaux".into(),
                 command: STARTING_COMMAND_RATING,
+                ..Commander::default()
             }),
             establishment: ArmyEstablishment {
                 levy: 120,
@@ -833,6 +848,7 @@ pub fn new_campaign_with_province_definitions(
         armies,
         pending_battle: None,
         pending_tactical_result: None,
+        pending_commander_outcomes: Vec::new(),
         recruitment_queue: Vec::new(),
         settlement_upgrades: Vec::new(),
         construction_queue: Vec::new(),
