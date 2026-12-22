@@ -13,8 +13,13 @@ mod campaign_handoff;
 mod campaign_reconciliation;
 mod campaign_resolution;
 mod charge;
+mod commander;
 mod deployment;
 pub use charge::CavalryChargeState;
+pub use commander::{
+    AUTO_RESOLVE_PERCENT_PER_COMMAND, CommandRating, CommandRatingOutOfRange, Commander,
+    MAX_COMMAND_RATING, MORALE_SHOCK_REDUCTION_PERCENT_PER_COMMAND,
+};
 mod formation_orders;
 pub use formation_orders::FormationOrder;
 mod facing;
@@ -86,6 +91,11 @@ pub use terrain::{
 pub use unit_stats::{MissileStats, UnitCombatProfile, UnitStats, UnitStatsVersion};
 
 const INCOME_PER_WEALTH: u32 = 50;
+/// Both starting commanders share one rating so neither faction starts ahead.
+const STARTING_COMMAND_RATING: CommandRating = match CommandRating::new(3) {
+    Some(rating) => rating,
+    None => panic!("starting command rating must be in range"),
+};
 pub(crate) const UNIT_KINDS: [UnitKind; 4] = [
     UnitKind::Levy,
     UnitKind::Spearmen,
@@ -162,6 +172,20 @@ pub struct Army {
     pub archers: u16,
     pub knights: u16,
     pub moved_this_turn: bool,
+    /// Persistent character leading this army; armies raised by recruitment
+    /// start without one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commander: Option<Commander>,
+}
+
+impl Army {
+    /// Command rating of this army's commander, or zero when it has none.
+    #[must_use]
+    pub fn command_rating(&self) -> CommandRating {
+        self.commander
+            .as_ref()
+            .map_or(CommandRating::ZERO, |commander| commander.command)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -656,6 +680,7 @@ impl CampaignState {
                     archers: 0,
                     knights: 0,
                     moved_this_turn: false,
+                    commander: None,
                 });
                 self.armies.len() - 1
             };
@@ -738,6 +763,11 @@ pub fn new_campaign_with_province_definitions(
             archers: 40,
             knights: 20,
             moved_this_turn: false,
+            commander: Some(Commander {
+                id: "england-commander-1".into(),
+                name: "Sir Hugh of Ashford".into(),
+                command: STARTING_COMMAND_RATING,
+            }),
         },
         Army {
             id: "france-main".into(),
@@ -748,6 +778,11 @@ pub fn new_campaign_with_province_definitions(
             archers: 40,
             knights: 20,
             moved_this_turn: false,
+            commander: Some(Commander {
+                id: "france-commander-1".into(),
+                name: "Gautier de Vaux".into(),
+                command: STARTING_COMMAND_RATING,
+            }),
         },
     ];
     let mut provinces = definitions.build_provinces(&factions, &armies)?;
