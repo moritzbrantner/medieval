@@ -243,3 +243,57 @@ fn missiles_still_fly_over_a_wall() {
     );
     assert!(find(&battle, "archers").position().x_mm < wall.min_x_mm);
 }
+
+#[test]
+fn a_march_into_the_open_gate_from_beside_it_goes_around_the_wall() {
+    let mut battle = palisade(vec![
+        unit("attacker", BattleSide::Attacker, 30_000, 20_000),
+        unit("defender", BattleSide::Defender, 70_000, 20_000),
+    ]);
+    battle.open_siege_gate().unwrap();
+    let gate = battle.siege_snapshot().unwrap().layout.gate.center();
+    // Close to the wall and far beside the gate, the straight line into the
+    // passage runs through the wall on both sides.
+    move_to(&mut battle, "attacker", BattlePoint::new(49_000, 20_000));
+    move_to(&mut battle, "defender", BattlePoint::new(51_000, 20_000));
+    settle(&mut battle);
+    move_to(&mut battle, "attacker", gate);
+    move_to(&mut battle, "defender", gate);
+    for _ in 0..200 {
+        battle.advance_ticks(1);
+        assert_every_unit_outside_walls(&battle);
+    }
+    for id in ["attacker", "defender"] {
+        assert_eq!(find(&battle, id).position(), gate);
+    }
+}
+
+#[test]
+fn a_unit_routed_inside_the_gate_never_flees_into_the_wall() {
+    let mut battle = TacticalBattle::deploy_siege(
+        FlatBattlefield::new(100_000, 100_000),
+        vec![
+            unit("attacker", BattleSide::Attacker, 30_000, 50_000),
+            unit("defender", BattleSide::Defender, 70_000, 50_000),
+        ],
+    )
+    .unwrap();
+    battle.open_siege_gate().unwrap();
+    move_to(&mut battle, "attacker", BattlePoint::new(50_000, 54_000));
+    move_to(&mut battle, "defender", BattlePoint::new(50_000, 50_000));
+    settle(&mut battle);
+    let mut document = serde_json::to_value(&battle).unwrap();
+    document["units"][0]["state"] = serde_json::json!("routed");
+    let mut battle: TacticalBattle = serde_json::from_value(document).unwrap();
+    assert!(find(&battle, "attacker").is_routed());
+    for _ in 0..40 {
+        battle.advance_ticks(1);
+        assert_every_unit_outside_walls(&battle);
+    }
+    assert!(battle.siege_snapshot().is_some_and(|siege| {
+        !siege
+            .layout
+            .gate
+            .contains(find(&battle, "attacker").position())
+    }));
+}
