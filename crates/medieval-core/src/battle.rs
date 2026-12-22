@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     Army, BattleSide, BuildingId, CampaignError, CampaignState, CommandRating,
     TACTICAL_BATTLE_RESULT_SCHEMA_VERSION, TacticalArmyResult, TacticalBattleResult,
-    TacticalFinishReason, TacticalUnitResult, UnitKind,
+    TacticalFinishReason, TacticalUnitResult, UnitKind, commander_progression::SideCommand,
 };
 
 const DEFENDER_MODIFIER_PERCENT: u32 = 8;
@@ -57,12 +57,17 @@ pub struct BattleReport {
     pub from_province: String,
     pub target_province: String,
     pub defender_modifier_percent: u32,
-    /// Best commander rating on each side; reports from before commanders
-    /// load as uncommanded.
+    /// Best commander's effective rating on each side; reports from before
+    /// commanders load as uncommanded.
     #[serde(default, skip_serializing_if = "CommandRating::is_zero")]
     pub attacker_command: CommandRating,
     #[serde(default, skip_serializing_if = "CommandRating::is_zero")]
     pub defender_command: CommandRating,
+    /// Trait auto-resolve bonus of that commander, in percent.
+    #[serde(default, skip_serializing_if = "is_zero_percent")]
+    pub attacker_trait_percent: u32,
+    #[serde(default, skip_serializing_if = "is_zero_percent")]
+    pub defender_trait_percent: u32,
     pub attacker_score: u64,
     pub defender_score: u64,
     pub attacker_before: ArmyRoster,
@@ -106,19 +111,17 @@ impl CampaignState {
         let defender_before = roster_from_indices(&self.armies, &defender_indices);
 
         // Each side fights under its best commander; a defending stack of
-        // several armies does not add their ratings together.
-        let attacker_command = self.armies[attacker_index].command_rating();
-        let defender_command = defender_indices
-            .iter()
-            .map(|index| self.armies[*index].command_rating())
-            .max()
-            .unwrap_or_default();
-        let attacker_score = attacker_command.apply_to_score(rolled_score(
+        // several armies does not add their ratings or traits together.
+        let attacker_side =
+            SideCommand::for_armies(&self.armies, &[attacker_index], BattleSide::Attacker);
+        let defender_side =
+            SideCommand::for_armies(&self.armies, &defender_indices, BattleSide::Defender);
+        let attacker_score = attacker_side.apply_to_score(rolled_score(
             attacker_before.strength(),
             seed,
             0xA771_A771,
         ));
-        let defender_raw = defender_command.apply_to_score(rolled_score(
+        let defender_raw = defender_side.apply_to_score(rolled_score(
             defender_before.strength(),
             seed,
             0xD3F3_D3F3,
@@ -239,8 +242,10 @@ impl CampaignState {
             from_province: pending.from_province,
             target_province: pending.target_province,
             defender_modifier_percent: DEFENDER_MODIFIER_PERCENT,
-            attacker_command,
-            defender_command,
+            attacker_command: attacker_side.command,
+            defender_command: defender_side.command,
+            attacker_trait_percent: attacker_side.trait_percent,
+            defender_trait_percent: defender_side.trait_percent,
             attacker_score,
             defender_score,
             attacker_before,
@@ -508,6 +513,11 @@ impl CampaignState {
         }
         Ok(())
     }
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+const fn is_zero_percent(value: &u32) -> bool {
+    *value == 0
 }
 
 fn roster_from_army(army: &Army) -> ArmyRoster {

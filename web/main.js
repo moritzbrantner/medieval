@@ -45,6 +45,7 @@ let recruitmentProvinceId;
 let settlementOption;
 let taxation;
 let construction;
+let commanders = [];
 let recruitmentRequestId = 0;
 let pendingSiegeKey;
 let pendingSiegeProfile = null;
@@ -476,6 +477,44 @@ function renderBuildings(province) {
   detail.append(section);
 }
 
+// Every number and explanation here is a Rust CommanderProfile field.
+function renderCommander(armyId) {
+  const profile = commanders.find((item) => item.armyId === armyId);
+  if (!profile) return null;
+  const block = document.createElement("div");
+  block.className = "commander";
+
+  const headline = document.createElement("p");
+  const progress = profile.nextLevelExperience == null
+    ? `${profile.experience} XP, highest level`
+    : `${profile.experience}/${profile.nextLevelExperience} XP`;
+  headline.textContent = `Commander ${profile.name} · command ${profile.effectiveCommand} · level ${profile.level} (${progress})`;
+
+  const sources = document.createElement("p");
+  sources.className = "army-status";
+  sources.textContent = `Command: ${profile.commandSources
+    .map((source, index) => `${source.label} ${index > 0 && source.points > 0 ? "+" : ""}${source.points}`)
+    .join(", ")}`;
+
+  const record = document.createElement("p");
+  record.className = "army-status";
+  record.textContent = `${profile.record.battles} battles · ${profile.record.victories} victories · ${profile.record.defeats} defeats`;
+  block.append(headline, sources, record);
+
+  if (profile.traits.length) {
+    const traits = document.createElement("ul");
+    traits.className = "commander-traits";
+    for (const trait of profile.traits) {
+      const item = document.createElement("li");
+      item.textContent = `${trait.name}: ${trait.effect}. ${trait.source}.`;
+      item.title = trait.description;
+      traits.append(item);
+    }
+    block.append(traits);
+  }
+  return block;
+}
+
 function renderProvinceDetail() {
   const province = campaign.provinces.find((item) => item.id === selectedProvinceId);
   detail.replaceChildren();
@@ -519,7 +558,10 @@ function renderProvinceDetail() {
         : "Issue movement order";
     selectArmyButton.addEventListener("click", () => selectArmy(army.id));
 
-    armyCard.append(armyText, movementStatus, selectArmyButton);
+    armyCard.append(armyText, movementStatus);
+    const commander = renderCommander(army.id);
+    if (commander) armyCard.append(commander);
+    armyCard.append(selectArmyButton);
     detail.append(armyCard);
   }
 
@@ -688,6 +730,16 @@ function renderBattleReport() {
       row.textContent = `${surrender.sourceArmyId} surrendered; no friendly retreat was available.`;
       battleReportDetail.append(row);
     }
+    for (const outcome of tactical.commanders ?? []) {
+      const row = document.createElement("p");
+      const traits = outcome.newTraits?.length ? ` New traits: ${outcome.newTraits.join(", ")}.` : "";
+      row.textContent = outcome.fate === "killed"
+        ? `${outcome.commanderName} fell in battle after ${outcome.casualtyPercent}% losses.`
+        : outcome.fate === "captured"
+          ? `${outcome.commanderName} was captured with his army.`
+          : `${outcome.commanderName} gained ${outcome.experienceGained} experience (level ${outcome.level}).${traits}`;
+      battleReportDetail.append(row);
+    }
     return;
   }
   const report = campaign.battleReports?.at(-1);
@@ -794,17 +846,19 @@ async function refreshRecruitmentOptions() {
     settlementOption = undefined;
     taxation = undefined;
     construction = undefined;
+    commanders = [];
     return;
   }
 
   const requestedProvinceId = selectedProvinceId;
-  const [options, settlement, taxes, buildings] = await Promise.all([
+  const [options, settlement, taxes, buildings, leaders] = await Promise.all([
     invoke("recruitment_options", {
       provinceId: requestedProvinceId,
     }),
     invoke("settlement_upgrade_option", { provinceId: requestedProvinceId }),
     invoke("province_taxation", { provinceId: requestedProvinceId }),
     invoke("construction_options", { provinceId: requestedProvinceId }),
+    invoke("province_commanders", { provinceId: requestedProvinceId }),
   ]);
   if (
     requestId !== recruitmentRequestId ||
@@ -817,6 +871,7 @@ async function refreshRecruitmentOptions() {
   settlementOption = settlement;
   taxation = taxes;
   construction = buildings;
+  commanders = leaders;
   recruitmentProvinceId = requestedProvinceId;
 }
 
