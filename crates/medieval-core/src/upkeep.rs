@@ -337,6 +337,7 @@ impl CampaignState {
                 self.turn, army_id
             ));
         }
+        self.return_commanders_to_court(faction_index, &disbanded);
         self.armies.retain(|army| !disbanded.contains(&army.id));
         forecast.disbanded_armies = disbanded;
     }
@@ -679,6 +680,7 @@ mod tests {
         let mut document: serde_json::Value =
             serde_json::from_str(&save.to_json().unwrap()).unwrap();
         document["schemaVersion"] = serde_json::json!(6);
+        crate::save::remove_courts(&mut document);
         for army in document["campaign"]["armies"].as_array_mut().unwrap() {
             army.as_object_mut().unwrap().remove("establishment");
         }

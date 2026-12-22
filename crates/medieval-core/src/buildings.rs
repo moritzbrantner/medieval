@@ -852,6 +852,7 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("constructionQueue");
+        crate::save::remove_courts(&mut legacy);
         let loaded = CampaignSave::from_json(&legacy.to_string()).unwrap();
         assert_eq!(loaded.schema_version, crate::CAMPAIGN_SAVE_SCHEMA_VERSION);
         assert!(

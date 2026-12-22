@@ -11,6 +11,7 @@ const map = document.querySelector("#campaign-map");
 const summary = document.querySelector("#turn-summary");
 const detail = document.querySelector("#province-detail");
 const chronicle = document.querySelector("#chronicle");
+const courtDetail = document.querySelector("#court-detail");
 const pendingBattle = document.querySelector("#pending-battle");
 const pendingBattleDetail = document.querySelector("#pending-battle-detail");
 const battleReport = document.querySelector("#battle-report");
@@ -46,6 +47,7 @@ let settlementOption;
 let taxation;
 let construction;
 let commanders = [];
+let court;
 let recruitmentRequestId = 0;
 let pendingSiegeKey;
 let pendingSiegeProfile = null;
@@ -770,6 +772,117 @@ function renderBattleReport() {
   battleReportDetail.append(headline, seed, attacker, defender, result);
 }
 
+function courtCharacterText(character) {
+  const place = character.armyId
+    ? `leads ${character.armyId} in ${provinceName(character.province)}`
+    : "at court";
+  return `${character.name} · command ${character.effectiveCommand} · ${place}`;
+}
+
+function courtButton(label, disabled, onClick) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "secondary";
+  button.textContent = label;
+  button.disabled = disabled;
+  button.addEventListener("click", onClick);
+  return button;
+}
+
+function renderCourt() {
+  courtDetail.replaceChildren();
+  if (!court) {
+    courtDetail.textContent = "Loading Rust court state…";
+    return;
+  }
+  const locked = campaignBusy
+    || Boolean(campaignWinner)
+    || Boolean(campaign.pendingBattle)
+    || campaign.activeFaction !== playerFaction;
+
+  const ruler = document.createElement("p");
+  ruler.textContent = court.ruler
+    ? `Ruler: ${courtCharacterText(court.ruler)}`
+    : "The throne is empty.";
+  courtDetail.append(ruler);
+
+  if (court.crisis) {
+    const { crisis } = court;
+    const warning = document.createElement("p");
+    warning.className = "court-crisis";
+    warning.textContent = `Succession crisis since turn ${crisis.startedTurn}: the lords withhold levies. `
+      + (crisis.claimants.length
+        ? `The strongest claimant is crowned unopposed in ${crisis.turnsRemaining} of your turns, or back one now for ${crisis.settlementCost} gold.`
+        : `With no claimant left, a regent takes power in ${crisis.turnsRemaining} of your turns.`);
+    courtDetail.append(warning);
+    const list = document.createElement("ul");
+    list.className = "court-list";
+    for (const claimant of crisis.claimants) {
+      const item = document.createElement("li");
+      item.append(
+        courtCharacterText(claimant),
+        " ",
+        courtButton("Back claimant", locked, () => runCourtCommand("resolve_succession_crisis", { claimantId: claimant.id })),
+      );
+      list.append(item);
+    }
+    courtDetail.append(list);
+    return;
+  }
+
+  const heirs = document.createElement("ol");
+  heirs.className = "court-list";
+  for (const heir of court.heirs) {
+    const item = document.createElement("li");
+    item.textContent = `Heir: ${courtCharacterText(heir)}`;
+    heirs.append(item);
+  }
+  if (!court.heirs.length) {
+    const item = document.createElement("li");
+    item.textContent = "No heir: the ruler's death would start a succession crisis.";
+    heirs.append(item);
+  }
+  courtDetail.append(heirs);
+
+  if (court.heirCandidates.length) {
+    const candidates = document.createElement("ul");
+    candidates.className = "court-list";
+    for (const candidate of court.heirCandidates) {
+      const item = document.createElement("li");
+      item.append(
+        courtCharacterText(candidate),
+        " ",
+        courtButton("Name first heir", locked, () => runCourtCommand("designate_heir", { characterId: candidate.id })),
+      );
+      candidates.append(item);
+    }
+    courtDetail.append(candidates);
+  }
+}
+
+async function refreshCourt() {
+  court = invoke && campaign && playerFaction
+    ? await invoke("faction_court", { factionId: playerFaction })
+    : undefined;
+}
+
+async function runCourtCommand(command, args) {
+  if (!invoke || campaignWinner || campaignBusy) return;
+
+  setCampaignBusy(true);
+  errorBox.hidden = true;
+  try {
+    campaign = await invoke(command, args);
+    await refreshCampaignWinner();
+    await refreshRecruitmentOptions();
+    renderCampaign();
+  } catch (error) {
+    reportError(error);
+  } finally {
+    setCampaignBusy(false);
+  }
+}
+
 function renderChronicle() {
   chronicle.replaceChildren();
   for (const entry of [...campaign.log].reverse().slice(0, 8)) {
@@ -801,6 +914,7 @@ function renderCampaign() {
   renderProvinceDetail();
   renderPendingBattle();
   renderBattleReport();
+  renderCourt();
   renderChronicle();
   syncCampaignActions();
 }
@@ -839,6 +953,7 @@ async function refreshEconomy() {
 }
 
 async function refreshRecruitmentOptions() {
+  await refreshCourt();
   const requestId = ++recruitmentRequestId;
   if (!invoke || !campaign || !selectedProvinceId || campaignWinner) {
     recruitmentOptions = [];

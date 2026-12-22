@@ -4,8 +4,9 @@ use std::{
 };
 
 use medieval_core::{
-    BuildingId, CampaignSave, CampaignState, ProvinceConstruction, RecruitmentOption, SettlementUpgradeOption, TacticalBattleResult, TacticalBattleSeed,
-    EconomyOverview, UnitKind, new_campaign as fresh_campaign,
+    BuildingId, CampaignSave, CampaignState, EconomyOverview, ProvinceConstruction,
+    RecruitmentOption, SettlementUpgradeOption, TacticalBattleResult, TacticalBattleSeed, UnitKind,
+    new_campaign as fresh_campaign,
 };
 use medieval_core::{ProvinceTaxation, TaxPolicy};
 use serde::Serialize;
@@ -225,6 +226,27 @@ fn province_commanders(province_id: &str) -> Result<Vec<medieval_core::Commander
             .campaign
             .province_commanders(province_id)
             .map_err(|error| error.to_string())
+    })
+}
+
+fn faction_court(faction_id: &str) -> Result<medieval_core::CourtProfile, String> {
+    SESSION.with(|session| {
+        session
+            .borrow()
+            .campaign
+            .faction_court(faction_id)
+            .map_err(|error| error.to_string())
+    })
+}
+
+fn court_command(
+    command: impl FnOnce(&mut CampaignState) -> Result<(), medieval_core::CampaignError>,
+) -> Result<CampaignState, String> {
+    SESSION.with(|session| {
+        let mut session = session.borrow_mut();
+        ensure_campaign_running(&session)?;
+        command(&mut session.campaign).map_err(|error| error.to_string())?;
+        Ok(session.campaign.clone())
     })
 }
 
@@ -482,6 +504,30 @@ pub unsafe extern "C" fn medieval_set_tax_policy(
 pub unsafe extern "C" fn medieval_province_commanders(pointer: *const u8, length: usize) {
     let province_id = unsafe { read_input(pointer, length) };
     respond(province_id.and_then(|province_id| province_commanders(&province_id)));
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn medieval_faction_court(pointer: *const u8, length: usize) {
+    let faction_id = unsafe { read_input(pointer, length) };
+    respond(faction_id.and_then(|faction_id| faction_court(&faction_id)));
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn medieval_resolve_succession_crisis(pointer: *const u8, length: usize) {
+    let claimant_id = unsafe { read_input(pointer, length) };
+    respond(claimant_id.and_then(|claimant_id| {
+        court_command(|campaign| campaign.resolve_succession_crisis(&claimant_id))
+    }));
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn medieval_designate_heir(pointer: *const u8, length: usize) {
+    let character_id = unsafe { read_input(pointer, length) };
+    respond(
+        character_id.and_then(|character_id| {
+            court_command(|campaign| campaign.designate_heir(&character_id))
+        }),
+    );
 }
 
 #[unsafe(no_mangle)]

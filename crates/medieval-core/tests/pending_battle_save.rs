@@ -166,4 +166,25 @@ fn strip_settlement_levels(document: &mut serde_json::Value, expected: &mut Camp
         province.settlement_level = medieval_core::SettlementLevel::Village;
         province.recruitment_pool = province.full_recruitment_pool();
     }
+    strip_courts(document, expected);
+}
+
+/// Pre-court saves carry no courts: each faction is migrated to be ruled by
+/// its strongest commander, with no heirs or courtiers.
+fn strip_courts(document: &mut serde_json::Value, expected: &mut CampaignState) {
+    for faction in document["campaign"]["factions"].as_array_mut().unwrap() {
+        faction.as_object_mut().unwrap().remove("court");
+    }
+    for faction in &mut expected.factions {
+        let ruler = expected
+            .armies
+            .iter()
+            .filter(|army| army.owner == faction.id)
+            .find_map(|army| army.commander.as_ref())
+            .map(|commander| commander.id.clone());
+        faction.court = medieval_core::Court {
+            ruler,
+            ..medieval_core::Court::default()
+        };
+    }
 }

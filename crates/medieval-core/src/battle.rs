@@ -334,6 +334,7 @@ impl CampaignState {
             seed
         ));
 
+        self.ai_resolve_succession()?;
         self.ai_recruit(seed)?;
         self.ai_upgrade_settlement()?;
         self.ai_construct()?;
