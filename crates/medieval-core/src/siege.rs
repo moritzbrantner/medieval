@@ -579,14 +579,28 @@ impl SiegeBattleState {
             return match destination_side {
                 WallSide::Left => BattlePoint::new(gate.min_x_mm.saturating_sub(1), from.y_mm),
                 WallSide::Right => BattlePoint::new(gate.max_x_mm.saturating_add(1), from.y_mm),
-                WallSide::Inside => destination,
+                WallSide::Inside if self.is_passable_at(destination) => destination,
+                // The destination lies in the wall beside the gate: leave
+                // through the nearer side instead of walking into the wall.
+                WallSide::Inside => {
+                    let west = gate.min_x_mm.saturating_sub(1);
+                    let east = gate.max_x_mm.saturating_add(1);
+                    let x_mm = if from.x_mm - west <= east - from.x_mm {
+                        west
+                    } else {
+                        east
+                    };
+                    BattlePoint::new(x_mm, from.y_mm)
+                }
             };
         }
 
         let crossing_required = matches!(
             (from_side, destination_side),
             (WallSide::Left, WallSide::Right) | (WallSide::Right, WallSide::Left)
-        ) || !self.is_passable_at(destination);
+        ) || !self.is_passable_at(destination)
+            || (destination_side == WallSide::Inside
+                && self.wall_cuts_gate_entry(from, destination));
         if !crossing_required {
             return destination;
         }
@@ -605,6 +619,29 @@ impl SiegeBattleState {
         }
 
         BattlePoint::new(gate_center.x_mm, gate_center.y_mm)
+    }
+
+    /// Whether the straight line from `from`, outside the wall band, to
+    /// `destination` inside the gate enters the band through the wall beside
+    /// the gate. Entries within a millimetre of the gate posts count as cut,
+    /// so rounded movement steps along an allowed line never touch the wall.
+    fn wall_cuts_gate_entry(self, from: BattlePoint, destination: BattlePoint) -> bool {
+        let gate = self.layout.gate;
+        if (gate.min_y_mm..=gate.max_y_mm).contains(&from.y_mm) {
+            return false;
+        }
+        let edge_x = if from.x_mm < gate.min_x_mm {
+            gate.min_x_mm
+        } else {
+            gate.max_x_mm
+        };
+        // Entry y scaled by `run`, compared exactly as a rational.
+        let run = i128::from(destination.x_mm.abs_diff(from.x_mm));
+        let entry_scaled = i128::from(from.y_mm) * run
+            + (i128::from(destination.y_mm) - i128::from(from.y_mm))
+                * i128::from(edge_x.abs_diff(from.x_mm));
+        entry_scaled < (i128::from(gate.min_y_mm) + 1) * run
+            || entry_scaled > (i128::from(gate.max_y_mm) - 1) * run
     }
 
     /// Whether `point` is close enough to the gate footprint to strike it.
@@ -1162,6 +1199,39 @@ mod tests {
         assert_eq!(exit, BattlePoint::new(51_001, 50_000));
         assert!(siege.is_passable_at(exit));
         assert_eq!(siege.movement_waypoint(exit, destination), destination);
+    }
+
+    #[test]
+    fn open_gate_passage_never_routes_into_the_wall_beside_it() {
+        let battlefield = FlatBattlefield::new(100_000, 100_000);
+        let mut siege = SiegeBattleState::test_siege(battlefield);
+        siege.gate_state = SiegeGateState::Open;
+        // Inside the passage, a destination in the wall leaves by the nearer side.
+        let in_wall = BattlePoint::new(50_100, 56_000);
+        assert!(!siege.is_passable_at(in_wall));
+        assert_eq!(
+            siege.movement_waypoint(BattlePoint::new(49_400, 54_000), in_wall),
+            BattlePoint::new(48_999, 54_000)
+        );
+        assert_eq!(
+            siege.movement_waypoint(BattlePoint::new(50_600, 54_000), in_wall),
+            BattlePoint::new(51_001, 54_000)
+        );
+        // Entering the passage: a line through the wall aligns with the gate
+        // first, a line through the opening stays direct.
+        let gate = siege.layout.gate.center();
+        for x_mm in [48_000, 52_000] {
+            assert_eq!(
+                siege.movement_waypoint(BattlePoint::new(x_mm, 20_000), gate),
+                BattlePoint::new(x_mm, 50_000)
+            );
+        }
+        for x_mm in [20_000, 80_000] {
+            assert_eq!(
+                siege.movement_waypoint(BattlePoint::new(x_mm, 20_000), gate),
+                gate
+            );
+        }
     }
 
     #[test]

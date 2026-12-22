@@ -62,26 +62,6 @@ pub(super) fn squared_components(dx: i64, dy: i64) -> u128 {
 }
 
 pub(super) fn integer_sqrt_ceil(value: u128) -> u128 {
-    if value < 2 {
-        return value;
-    }
-
-    let mut low = 1_u128;
-    let mut high = value;
-    let mut floor = 1_u128;
-    while low <= high {
-        let mid = low + (high - low) / 2;
-        if mid <= value / mid {
-            floor = mid;
-            low = mid.saturating_add(1);
-        } else {
-            high = mid - 1;
-        }
-    }
-
-    if floor * floor == value {
-        floor
-    } else {
-        floor.saturating_add(1)
-    }
+    let floor = value.isqrt();
+    floor + u128::from(floor * floor != value)
 }
