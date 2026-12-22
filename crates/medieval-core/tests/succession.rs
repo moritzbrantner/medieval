@@ -322,6 +322,10 @@ fn saves_reject_corrupt_courts_and_migrate_legacy_rulers() {
         .unwrap();
     let mut document: serde_json::Value = serde_json::from_str(&json).unwrap();
     document["schemaVersion"] = serde_json::json!(8);
+    document["campaign"]
+        .as_object_mut()
+        .unwrap()
+        .remove("diplomacy");
     assert!(CampaignSave::from_json(&document.to_string()).is_err());
     for faction in document["campaign"]["factions"].as_array_mut().unwrap() {
         faction.as_object_mut().unwrap().remove("court");

@@ -219,6 +219,30 @@ fn set_tax_policy(province_id: &str, policy: TaxPolicy) -> Result<CampaignState,
     })
 }
 
+fn faction_diplomacy() -> Result<medieval_core::FactionDiplomacy, String> {
+    SESSION.with(|session| {
+        let session = session.borrow();
+        session
+            .campaign
+            .faction_diplomacy(&session.player_faction)
+            .map_err(|error| error.to_string())
+    })
+}
+
+fn diplomatic_command(document: &str) -> Result<CampaignState, String> {
+    let command: medieval_core::DiplomaticCommand = serde_json::from_str(document)
+        .map_err(|error| format!("invalid diplomatic command: {error}"))?;
+    SESSION.with(|session| {
+        let mut session = session.borrow_mut();
+        ensure_campaign_running(&session)?;
+        session
+            .campaign
+            .apply_diplomatic_command(command)
+            .map_err(|error| error.to_string())?;
+        Ok(session.campaign.clone())
+    })
+}
+
 fn province_commanders(province_id: &str) -> Result<Vec<medieval_core::CommanderProfile>, String> {
     SESSION.with(|session| {
         session
@@ -418,6 +442,17 @@ pub extern "C" fn medieval_campaign_winner() {
 #[unsafe(no_mangle)]
 pub extern "C" fn medieval_economy_overview() {
     respond(economy_overview());
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn medieval_faction_diplomacy() {
+    respond(faction_diplomacy());
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn medieval_diplomatic_command(pointer: *const u8, length: usize) {
+    let document = unsafe { read_input(pointer, length) };
+    respond(document.and_then(|document| diplomatic_command(&document)));
 }
 
 #[unsafe(no_mangle)]

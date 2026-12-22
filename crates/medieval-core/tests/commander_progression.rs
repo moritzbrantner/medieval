@@ -231,6 +231,10 @@ fn saves_version_commander_progression() {
     // Older versions cannot carry progression.
     let mut value: serde_json::Value = serde_json::from_str(&json).unwrap();
     value["schemaVersion"] = serde_json::json!(7);
+    value["campaign"]
+        .as_object_mut()
+        .unwrap()
+        .remove("diplomacy");
     assert!(CampaignSave::from_json(&value.to_string()).is_err());
 
     // A pre-progression save loads with unproven commanders.
@@ -241,6 +245,7 @@ fn saves_version_commander_progression() {
     let mut v6: serde_json::Value = serde_json::from_str(&fresh).unwrap();
     v6["schemaVersion"] = serde_json::json!(6);
     remove_courts(&mut v6);
+    v6["campaign"].as_object_mut().unwrap().remove("diplomacy");
     for army in v6["campaign"]["armies"].as_array_mut().unwrap() {
         army.as_object_mut().unwrap().remove("establishment");
     }
@@ -248,6 +253,7 @@ fn saves_version_commander_progression() {
     let mut old: serde_json::Value = serde_json::from_str(&fresh).unwrap();
     old["schemaVersion"] = serde_json::json!(7);
     remove_courts(&mut old);
+    old["campaign"].as_object_mut().unwrap().remove("diplomacy");
     let loaded = CampaignSave::from_json(&old.to_string()).unwrap();
     assert_eq!(
         loaded.schema_version,

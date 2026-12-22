@@ -64,6 +64,10 @@ fn legacy_campaign_saves_and_seeds_keep_the_original_field_profile() {
     for faction in document["campaign"]["factions"].as_array_mut().unwrap() {
         faction.as_object_mut().unwrap().remove("court");
     }
+    document["campaign"]
+        .as_object_mut()
+        .unwrap()
+        .remove("diplomacy");
     for province in document["campaign"]["provinces"].as_array_mut().unwrap() {
         let province = province.as_object_mut().unwrap();
         province.remove("battlefield");

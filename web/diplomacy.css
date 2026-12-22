@@ -1,0 +1,78 @@
+.diplomacy-relations,
+.diplomacy-proposals {
+  display: grid;
+  gap: 0.4rem;
+  margin: 0 0 0.7rem;
+  padding: 0;
+  list-style: none;
+  color: #d8cfb7;
+  font: 0.82rem/1.4 system-ui, sans-serif;
+}
+
+/* Status is always spelled out in text; the rule only reinforces it. */
+.diplomacy-relations li {
+  padding-left: 0.6rem;
+  border-left: 3px solid #665f4b;
+}
+
+.diplomacy-relations li[data-status="war"] {
+  border-left-color: #b4553f;
+}
+
+.diplomacy-relations li[data-status="alliance"] {
+  border-left-color: #6f9a63;
+  border-left-style: double;
+}
+
+.diplomacy-counterpart {
+  display: grid;
+  gap: 0.4rem;
+  margin-bottom: 0.7rem;
+}
+
+.diplomacy-counterpart .recruitment-options {
+  grid-template-columns: 1fr;
+}
+
+.diplomacy button,
+.diplomacy input {
+  min-height: 2.2rem;
+  padding: 0.5rem 0.7rem;
+  font: 700 0.78rem/1.2 system-ui, sans-serif;
+}
+
+.diplomacy button {
+  color: #171612;
+  text-align: left;
+  border: 1px solid #d0b96d;
+  background: #d0b96d;
+  cursor: pointer;
+}
+
+.diplomacy button.secondary {
+  color: #d6cdb5;
+  background: transparent;
+  border-color: #665f4b;
+}
+
+.diplomacy button:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.diplomacy input {
+  color: #d8cfb7;
+  border: 1px solid #665f4b;
+  background: #1c1a16;
+}
+
+.diplomacy-proposal {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.diplomacy-proposal span {
+  flex: 1 1 100%;
+}

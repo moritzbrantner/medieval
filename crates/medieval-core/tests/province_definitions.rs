@@ -269,6 +269,10 @@ fn settlement_levels_are_explicit_definitions_and_legacy_saves_load_as_villages(
     let mut legacy =
         serde_json::to_value(CampaignSave::from_campaign(upgrading, "england").unwrap()).unwrap();
     legacy["schemaVersion"] = serde_json::json!(2);
+    legacy["campaign"]
+        .as_object_mut()
+        .unwrap()
+        .remove("diplomacy");
     for province in legacy["campaign"]["provinces"].as_array_mut().unwrap() {
         let province = province.as_object_mut().unwrap();
         province.remove("settlementLevel");
@@ -318,6 +322,10 @@ fn pre_settlement_saves_cannot_smuggle_levels_and_current_saves_require_them() {
     let save = CampaignSave::from_campaign(new_campaign(), "england").unwrap();
     let mut relabeled = serde_json::to_value(&save).unwrap();
     relabeled["schemaVersion"] = serde_json::json!(2);
+    relabeled["campaign"]
+        .as_object_mut()
+        .unwrap()
+        .remove("diplomacy");
     assert!(CampaignSave::from_json(&relabeled.to_string()).is_err());
 
     let mut missing = serde_json::to_value(&save).unwrap();

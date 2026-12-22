@@ -360,6 +360,33 @@ fn set_tax_policy(
     Ok(session.campaign.clone())
 }
 
+/// Diplomacy as the player faction may see it: public relations plus only
+/// its own proposals.
+#[tauri::command]
+fn faction_diplomacy(
+    state: State<'_, GameState>,
+) -> Result<medieval_core::FactionDiplomacy, String> {
+    let session = lock_session(&state)?;
+    session
+        .campaign
+        .faction_diplomacy(&session.player_faction)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn diplomatic_command(
+    state: State<'_, GameState>,
+    command: medieval_core::DiplomaticCommand,
+) -> Result<CampaignState, String> {
+    let mut session = lock_session(&state)?;
+    ensure_campaign_running(&session)?;
+    session
+        .campaign
+        .apply_diplomatic_command(command)
+        .map_err(|error| error.to_string())?;
+    Ok(session.campaign.clone())
+}
+
 #[tauri::command]
 fn province_commanders(
     state: State<'_, GameState>,
@@ -586,6 +613,8 @@ pub fn run() {
             campaign_player_faction,
             campaign_winner,
             economy_overview,
+            faction_diplomacy,
+            diplomatic_command,
             start_new_campaign,
             save_campaign,
             load_campaign,

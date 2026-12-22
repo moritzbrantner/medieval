@@ -70,6 +70,10 @@ fn version_one_pending_battles_migrate_to_the_current_handoff_schema() {
         serde_json::to_value(CampaignSave::from_campaign(before.clone(), "england").unwrap())
             .unwrap();
     document["schemaVersion"] = serde_json::json!(1);
+    document["campaign"]
+        .as_object_mut()
+        .unwrap()
+        .remove("diplomacy");
     strip_settlement_levels(&mut document, &mut before);
     let migrated = CampaignSave::from_json(&serde_json::to_string(&document).unwrap()).unwrap();
     assert_eq!(

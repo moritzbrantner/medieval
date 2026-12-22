@@ -120,6 +120,10 @@ export async function createWasmInvoke() {
         return call("medieval_campaign_player_faction");
       case "economy_overview":
         return call("medieval_economy_overview");
+      case "faction_diplomacy":
+        return call("medieval_faction_diplomacy");
+      case "diplomatic_command":
+        return callWithString("medieval_diplomatic_command", JSON.stringify(args.command));
       case "campaign_winner":
         return call("medieval_campaign_winner");
       case "start_new_campaign":

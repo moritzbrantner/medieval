@@ -551,6 +551,10 @@ mod tests {
             serde_json::from_str(&save.to_json().unwrap()).unwrap();
         document["schemaVersion"] = serde_json::json!(4);
         crate::save::remove_courts(&mut document);
+        document["campaign"]
+            .as_object_mut()
+            .unwrap()
+            .remove("diplomacy");
         for province in document["campaign"]["provinces"].as_array_mut().unwrap() {
             province.as_object_mut().unwrap().remove("recruitmentPool");
         }
@@ -560,6 +564,10 @@ mod tests {
         }
 
         document["schemaVersion"] = serde_json::json!(5);
+        document["campaign"]
+            .as_object_mut()
+            .unwrap()
+            .remove("diplomacy");
         assert!(CampaignSave::from_json(&document.to_string()).is_err());
     }
 }
