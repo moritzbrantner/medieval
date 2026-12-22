@@ -297,9 +297,10 @@ mod tests {
         campaign.end_turn().unwrap();
         campaign.end_turn().unwrap();
         assert_eq!(campaign.active_faction, "england");
+        // Less 340 army upkeep for England's full-strength starting army.
         assert_eq!(
             campaign.faction("england").unwrap().treasury,
-            treasury + expected
+            treasury + expected - 340
         );
     }
 

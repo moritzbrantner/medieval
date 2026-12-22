@@ -36,7 +36,9 @@ test("recruit, physically fight, capture and reload the reconciled campaign", as
     await window.__TAURI__.core.invoke("save_campaign");
     const save = JSON.parse(localStorage.getItem("medieval-campaign-save-v1"));
     const defender = save.campaign.armies.find((army) => army.id === "france-main");
-    Object.assign(defender, { province: "flanders", levy: 60, spearmen: 10, archers: 10, knights: 0 });
+    const variant = { levy: 60, spearmen: 10, archers: 10, knights: 0 };
+    // The establishment matches, so replenishment does not restore the full starting army.
+    Object.assign(defender, { province: "flanders", ...variant, establishment: { ...variant } });
     const paris = save.campaign.provinces.find((province) => province.id === "paris");
     paris.battlefield = { location: "forestClearing", fortified: false };
     localStorage.setItem("medieval-campaign-save-v1", JSON.stringify(save));
