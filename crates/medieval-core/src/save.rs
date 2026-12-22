@@ -15,7 +15,10 @@ use crate::CampaignState;
 /// siege). An older save whose staged tactical result was fought as a field
 /// battle in a walled province keeps that battlefield as the pending battle's
 /// `legacyBattlefieldProfile`; older versions must not contain that field.
-pub const CAMPAIGN_SAVE_SCHEMA_VERSION: u32 = 6;
+/// Version 7 adds army establishments (legal formation strength for
+/// replenishment); older versions load with every formation's establishment
+/// at its current strength.
+pub const CAMPAIGN_SAVE_SCHEMA_VERSION: u32 = 7;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -109,6 +112,14 @@ impl CampaignSave {
                 }
             }
         }
+        let armies_without_establishment: HashSet<String> = raw
+            .pointer("/campaign/armies")
+            .and_then(serde_json::Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter(|army| army.get("establishment").is_none())
+            .filter_map(|army| army.get("id")?.as_str().map(str::to_owned))
+            .collect();
         let mut save: Self = serde_json::from_value(raw)
             .map_err(|error| SaveError::InvalidJson(error.to_string()))?;
         if header.schema_version == 1
@@ -136,6 +147,13 @@ impl CampaignSave {
         }
         if header.schema_version < 6 {
             save.campaign.migrate_legacy_staged_battlefield()?;
+        }
+        if header.schema_version < 7 {
+            for army in &mut save.campaign.armies {
+                if armies_without_establishment.contains(&army.id) {
+                    army.establishment = army.current_establishment();
+                }
+            }
         }
         save.schema_version = CAMPAIGN_SAVE_SCHEMA_VERSION;
         save.validate()?;

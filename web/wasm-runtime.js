@@ -118,6 +118,8 @@ export async function createWasmInvoke() {
         return call("medieval_campaign_state");
       case "campaign_player_faction":
         return call("medieval_campaign_player_faction");
+      case "treasury_forecast":
+        return call("medieval_treasury_forecast");
       case "campaign_winner":
         return call("medieval_campaign_winner");
       case "start_new_campaign":

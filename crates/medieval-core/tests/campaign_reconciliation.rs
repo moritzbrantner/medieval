@@ -28,6 +28,7 @@ fn campaign() -> CampaignState {
         knights: 0,
         moved_this_turn: false,
         commander: None,
+        establishment: Default::default(),
     });
     campaign.armies.push(Army {
         id: "england-home".into(),
@@ -39,6 +40,7 @@ fn campaign() -> CampaignState {
         knights: 6,
         moved_this_turn: false,
         commander: None,
+        establishment: Default::default(),
     });
     campaign.move_army("england-main", "paris").unwrap();
     campaign

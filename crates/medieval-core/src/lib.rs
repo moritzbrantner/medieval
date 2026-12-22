@@ -62,6 +62,7 @@ pub use tactical_work::TacticalWorkCounters;
 mod tactical_result;
 mod terrain;
 mod unit_stats;
+mod upkeep;
 pub use battle::{ArmyRoster, BattleOutcome, BattleReport};
 pub use campaign_deployment::{
     FormationFootprint, ProvinceBattlefieldContext, TacticalBattlefieldProfile,
@@ -89,6 +90,10 @@ pub use terrain::{
     TacticalGroundCover, TacticalTerrain, TacticalTerrainCell, TacticalTerrainProfile,
 };
 pub use unit_stats::{MissileStats, UnitCombatProfile, UnitStats, UnitStatsVersion};
+pub use upkeep::{
+    ArmyEstablishment, DESERTION_PERCENT_AT_FULL_SHORTFALL, FormationDesertion,
+    FormationReplenishment, FormationUpkeep, TreasuryForecast,
+};
 
 const INCOME_PER_WEALTH: u32 = 50;
 /// Both starting commanders share one rating so neither faction starts ahead.
@@ -176,6 +181,9 @@ pub struct Army {
     /// start without one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub commander: Option<Commander>,
+    /// Legal formation strength that replenishment restores towards.
+    #[serde(default)]
+    pub establishment: ArmyEstablishment,
 }
 
 impl Army {
@@ -619,7 +627,9 @@ impl CampaignState {
         Ok(())
     }
 
-    fn apply_turn_start(&mut self) -> Result<(), CampaignError> {
+    /// Runs the active faction's owner-turn economy once per turn; returns
+    /// `None` when this turn's economy was already processed.
+    fn apply_turn_start(&mut self) -> Result<Option<TreasuryForecast>, CampaignError> {
         let faction_id = self.active_faction.clone();
         let faction_index = self
             .factions
@@ -628,13 +638,28 @@ impl CampaignState {
             .ok_or_else(|| CampaignError::FactionNotFound(faction_id.clone()))?;
 
         if self.factions[faction_index].last_economy_turn == Some(self.turn) {
-            return Ok(());
+            return Ok(None);
         }
 
         self.complete_settlement_upgrades()?;
         self.complete_construction()?;
         self.replenish_recruitment_pools();
         let income = self.income_for(&faction_id);
+        let mut economy = TreasuryForecast {
+            faction_id: faction_id.clone(),
+            turn: self.turn,
+            treasury_before: self.factions[faction_index].treasury,
+            income,
+            upkeep_due: 0,
+            upkeep_paid: 0,
+            upkeep_unpaid: 0,
+            upkeep: Vec::new(),
+            desertions: Vec::new(),
+            disbanded_armies: Vec::new(),
+            replenishment: Vec::new(),
+            replenishment_cost: 0,
+            treasury_after: 0,
+        };
         self.factions[faction_index].treasury =
             self.factions[faction_index].treasury.saturating_add(income);
         self.factions[faction_index].last_economy_turn = Some(self.turn);
@@ -643,6 +668,9 @@ impl CampaignState {
             "Turn {}: {} receives {} gold in provincial income.",
             self.turn, faction_name, income
         ));
+        self.settle_army_upkeep(faction_index, &mut economy);
+        self.replenish_armies(faction_index, &mut economy);
+        economy.treasury_after = self.factions[faction_index].treasury;
 
         let ready_orders: Vec<RecruitmentOrder> = self
             .recruitment_queue
@@ -657,7 +685,7 @@ impl CampaignState {
             self.complete_recruitment(order)?;
         }
 
-        Ok(())
+        Ok(Some(economy))
     }
 
     fn complete_recruitment(&mut self, order: RecruitmentOrder) -> Result<(), CampaignError> {
@@ -681,17 +709,12 @@ impl CampaignState {
                     knights: 0,
                     moved_this_turn: false,
                     commander: None,
+                    establishment: ArmyEstablishment::default(),
                 });
                 self.armies.len() - 1
             };
 
-        let army = &mut self.armies[army_index];
-        match order.unit {
-            UnitKind::Levy => army.levy = army.levy.saturating_add(order.soldiers),
-            UnitKind::Spearmen => army.spearmen = army.spearmen.saturating_add(order.soldiers),
-            UnitKind::Archers => army.archers = army.archers.saturating_add(order.soldiers),
-            UnitKind::Knights => army.knights = army.knights.saturating_add(order.soldiers),
-        }
+        self.armies[army_index].add_recruits(order.unit, order.soldiers);
 
         self.log.push(format!(
             "Turn {}: {} {} complete recruitment in {}.",
@@ -768,6 +791,12 @@ pub fn new_campaign_with_province_definitions(
                 name: "Sir Hugh of Ashford".into(),
                 command: STARTING_COMMAND_RATING,
             }),
+            establishment: ArmyEstablishment {
+                levy: 120,
+                spearmen: 80,
+                archers: 40,
+                knights: 20,
+            },
         },
         Army {
             id: "france-main".into(),
@@ -783,6 +812,12 @@ pub fn new_campaign_with_province_definitions(
                 name: "Gautier de Vaux".into(),
                 command: STARTING_COMMAND_RATING,
             }),
+            establishment: ArmyEstablishment {
+                levy: 120,
+                spearmen: 80,
+                archers: 40,
+                knights: 20,
+            },
         },
     ];
     let mut provinces = definitions.build_provinces(&factions, &armies)?;
@@ -934,12 +969,12 @@ mod tests {
 
         campaign.end_turn().unwrap();
         let france = campaign.faction("france").unwrap();
-        // Wealth 23 * 50 plus the Paris city bonus of 100.
-        assert_eq!(france.treasury, 2_450);
+        // Wealth 23 * 50 plus the Paris city bonus of 100, less 340 upkeep.
+        assert_eq!(france.treasury, 2_110);
         assert_eq!(france.last_economy_turn, Some(2));
 
         campaign.apply_turn_start().unwrap();
-        assert_eq!(campaign.faction("france").unwrap().treasury, 2_450);
+        assert_eq!(campaign.faction("france").unwrap().treasury, 2_110);
     }
 
     #[test]
