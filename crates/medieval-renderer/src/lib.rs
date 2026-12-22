@@ -28,3 +28,6 @@ pub use vfx::{VfxBudget, VfxStats};
 
 mod audio;
 pub use audio::{AudioBudget, AudioCategory, AudioVoice, BattleAudioFrame, BattleSound};
+
+mod music;
+pub use music::BattleMusic;

@@ -1,8 +1,10 @@
 // Battlefield audio player. Rust projects every frame's voices
 // (`BattleAudioFrame`: ids, sounds, categories, gain and pan); this module only
-// plays them through Web Audio. Sounds are synthesized procedurally into
-// buffers, so no audio asset has to load. Any failure here means silence:
-// nothing in this module reports back to the battle.
+// plays them through Web Audio. The frame's `music` intensity drives one music
+// bed whose transitions (hold, escalate, crossfade) are decided here. Sounds
+// and music are synthesized procedurally into buffers, so no audio asset has
+// to load. Any failure here means silence: nothing in this module reports back
+// to the battle.
 
 export const AUDIO_CATEGORIES = Object.freeze(["ambience", "effects", "music", "interface"]);
 
@@ -224,17 +226,117 @@ const RECIPES = {
 
 export const BATTLE_SOUNDS = Object.freeze(Object.keys(RECIPES));
 
+/// Music beds loop every bar; every partial completes whole cycles per bar.
+const MUSIC_BAR_SECONDS = 4;
+/// A calmer intensity must persist this long before the music follows it, so
+/// a melee that breaks off for a moment does not drop the score.
+export const MUSIC_DEESCALATION_MS = 6_000;
+const MUSIC_CROSSFADE_SECONDS = 2.5;
+
+/// Adds a held tone of harmonic partials with a slow swell across the bar.
+function addDrone(samples, { hz, gain, partials = [1, 0.5, 0.25], swell = 0.3 }) {
+  for (let index = 0; index < samples.length; index += 1) {
+    const time = index / SAMPLE_RATE;
+    const envelope = 1 - swell + swell * Math.sin((Math.PI * time) / MUSIC_BAR_SECONDS) ** 2;
+    let value = 0;
+    partials.forEach((weight, order) => {
+      value += weight * Math.sin(2 * Math.PI * hz * (order + 1) * time);
+    });
+    samples[index] += value * envelope * gain;
+  }
+}
+
+/// Adds a horn call: a brassy tone with a soft attack and release.
+function addHorn(samples, { start, duration, hz, gain }) {
+  const first = Math.floor(start * SAMPLE_RATE);
+  const length = Math.floor(duration * SAMPLE_RATE);
+  for (let index = 0; index < length; index += 1) {
+    const time = index / SAMPLE_RATE;
+    const envelope = Math.min(1, time / 0.08) * Math.min(1, (duration - time) / 0.25);
+    let value = 0;
+    for (let harmonic = 1; harmonic <= 6; harmonic += 1) {
+      value += Math.sin(2 * Math.PI * hz * harmonic * time) / harmonic;
+    }
+    samples[(first + index) % samples.length] += value * envelope * gain;
+  }
+}
+
+/// Adds war-drum strokes at `beats` (seconds within the bar).
+function addDrums(samples, random, beats, { hz = 58, gain = 1 } = {}) {
+  for (const beat of beats) {
+    addThump(samples, { start: beat, duration: 0.35, hz, gain });
+    addBurst(samples, random, { start: beat, duration: 0.08, cutoffHz: 900, gain: gain * 0.25 });
+  }
+}
+
+const everyBeat = (step, offset = 0) =>
+  Array.from({ length: Math.round(MUSIC_BAR_SECONDS / step) }, (_, beat) => offset + beat * step);
+
+/// Each intensity is one looping bar on the `music` category: a D drone that
+/// thickens, war drums that quicken and horn calls in the decisive phase.
+const MUSIC_RECIPES = {
+  prelude() {
+    const samples = new Float32Array(SAMPLE_RATE * MUSIC_BAR_SECONDS);
+    addDrone(samples, { hz: 73.5, gain: 0.6, swell: 0.5 });
+    addDrone(samples, { hz: 110, gain: 0.3, swell: 0.5 });
+    return normalize(onePole(samples, 900), 0.6);
+  },
+  advance(random) {
+    const samples = new Float32Array(SAMPLE_RATE * MUSIC_BAR_SECONDS);
+    addDrone(samples, { hz: 73.5, gain: 0.5 });
+    addDrone(samples, { hz: 110, gain: 0.3 });
+    addDrums(samples, random, everyBeat(1), { gain: 0.8 });
+    return normalize(onePole(samples, 1_400), 0.7);
+  },
+  engaged(random) {
+    const samples = new Float32Array(SAMPLE_RATE * MUSIC_BAR_SECONDS);
+    addDrone(samples, { hz: 73.5, gain: 0.5, swell: 0.1 });
+    addDrone(samples, { hz: 110, gain: 0.35, swell: 0.1 });
+    addDrone(samples, { hz: 146.75, gain: 0.15, swell: 0.1 });
+    addDrums(samples, random, everyBeat(0.5), { gain: 0.9 });
+    addDrums(samples, random, everyBeat(1, 0.75), { hz: 82, gain: 0.45 });
+    return normalize(onePole(samples, 1_800), 0.8);
+  },
+  decisive(random) {
+    const samples = new Float32Array(SAMPLE_RATE * MUSIC_BAR_SECONDS);
+    addDrone(samples, { hz: 73.5, gain: 0.5, swell: 0.1 });
+    addDrone(samples, { hz: 110, gain: 0.35, swell: 0.1 });
+    addDrums(samples, random, everyBeat(0.25), { gain: 0.8 });
+    addHorn(samples, { start: 0, duration: 1.4, hz: 146.75, gain: 0.3 });
+    addHorn(samples, { start: 2, duration: 1.8, hz: 220, gain: 0.3 });
+    return normalize(onePole(samples, 2_200), 0.85);
+  },
+  aftermath() {
+    const samples = new Float32Array(SAMPLE_RATE * MUSIC_BAR_SECONDS);
+    addDrone(samples, { hz: 73.5, gain: 0.5, swell: 0.7 });
+    addDrone(samples, { hz: 87.25, gain: 0.25, swell: 0.7 });
+    return normalize(onePole(samples, 600), 0.5);
+  },
+};
+
+/// Music intensities in escalation order; matches Rust `BattleMusic`.
+export const BATTLE_MUSIC = Object.freeze(Object.keys(MUSIC_RECIPES));
+const MUSIC_GAIN = Object.freeze({ prelude: 0.35, advance: 0.4, engaged: 0.5, decisive: 0.55, aftermath: 0.35 });
+
 /// Creates the player. It stays silent until `unlock()` runs inside a user
 /// gesture (browser autoplay policy) and whenever Web Audio is unavailable.
-export function createBattleAudio({ AudioContextClass = globalThis.AudioContext ?? globalThis.webkitAudioContext } = {}) {
+export function createBattleAudio({
+  AudioContextClass = globalThis.AudioContext ?? globalThis.webkitAudioContext,
+  now = () => performance.now(),
+} = {}) {
   let context = null;
   let master = null;
   let categories = new Map();
   let buffers = new Map();
   let muted = false;
+  let musicEnabled = true;
   const volumes = new Map([["master", 0.8], ...AUDIO_CATEGORIES.map((category) => [category, 1])]);
   const loops = new Map();
   const firedOneShots = new Map();
+  /// The playing music bed `{ intensity, node }`, and a calmer intensity
+  /// waiting out `MUSIC_DEESCALATION_MS` before the music follows it.
+  let music = null;
+  let calmer = null;
 
   function quietly(operation) {
     try {
@@ -272,6 +374,12 @@ export function createBattleAudio({ AudioContextClass = globalThis.AudioContext 
             return [sound, buffer];
           }),
         );
+        for (const [intensity, recipe] of Object.entries(MUSIC_RECIPES)) {
+          const samples = recipe(prng(0x6d75 + intensity.length * 104_729));
+          const buffer = context.createBuffer(1, samples.length, SAMPLE_RATE);
+          buffer.getChannelData(0).set(samples);
+          buffers.set(`music:${intensity}`, buffer);
+        }
       }
       if (context.state === "suspended") context.resume();
       return true;
@@ -319,11 +427,65 @@ export function createBattleAudio({ AudioContextClass = globalThis.AudioContext 
     return { source, gain, panner };
   }
 
-  function stopVoice(node) {
+  function stopVoice(node, fadeSeconds = FADE_OUT_SECONDS) {
     quietly(() => {
-      node.gain.gain.setTargetAtTime(0, context.currentTime, FADE_OUT_SECONDS / 3);
-      node.source.stop(context.currentTime + FADE_OUT_SECONDS);
+      node.gain.gain.setTargetAtTime(0, context.currentTime, fadeSeconds / 3);
+      node.source.stop(context.currentTime + fadeSeconds);
     });
+  }
+
+  function stopMusic() {
+    if (music) stopVoice(music.node, MUSIC_CROSSFADE_SECONDS);
+    music = null;
+    calmer = null;
+  }
+
+  /// Crossfades to `intensity`'s bed, starting at the top of its bar.
+  function playMusic(intensity) {
+    const buffer = buffers.get(`music:${intensity}`);
+    const output = categories.get("music");
+    if (!buffer || !output) return;
+    if (music) stopVoice(music.node, MUSIC_CROSSFADE_SECONDS);
+    const source = context.createBufferSource();
+    source.buffer = buffer;
+    source.loop = true;
+    const gain = context.createGain();
+    gain.gain.value = 0;
+    source.connect(gain);
+    gain.connect(output);
+    source.start(context.currentTime);
+    gain.gain.setTargetAtTime(MUSIC_GAIN[intensity], context.currentTime, MUSIC_CROSSFADE_SECONDS / 3);
+    music = { intensity, node: { source, gain } };
+    calmer = null;
+  }
+
+  /// Follows the frame's music intensity: escalation, a new battle (prelude)
+  /// and the aftermath switch at once; a calmer intensity must hold for
+  /// `MUSIC_DEESCALATION_MS` first.
+  function followMusic(intensity, time) {
+    if (!musicEnabled || !BATTLE_MUSIC.includes(intensity)) {
+      stopMusic();
+      return;
+    }
+    if (music?.intensity === intensity) {
+      calmer = null;
+      return;
+    }
+    const rank = BATTLE_MUSIC.indexOf(intensity);
+    const immediate =
+      !music || intensity === "prelude" || intensity === "aftermath" || rank > BATTLE_MUSIC.indexOf(music.intensity);
+    if (immediate) {
+      playMusic(intensity);
+      return;
+    }
+    if (calmer?.intensity !== intensity) calmer = { intensity, since: time };
+    if (time - calmer.since >= MUSIC_DEESCALATION_MS) playMusic(intensity);
+  }
+
+  /// Turns the music layer on or off independently of the effects.
+  function setMusicEnabled(value) {
+    musicEnabled = Boolean(value);
+    if (!musicEnabled) quietly(stopMusic);
   }
 
   /// Plays one Rust `BattleAudioFrame` (an object or its JSON).
@@ -332,7 +494,8 @@ export function createBattleAudio({ AudioContextClass = globalThis.AudioContext 
       if (!context || context.state !== "running") return;
       const frame = typeof frameOrJson === "string" ? JSON.parse(frameOrJson) : frameOrJson;
       const voices = frame?.voices ?? [];
-      const now = performance.now();
+      const time = now();
+      followMusic(frame?.music, time);
       const present = new Set();
       for (const voice of voices) {
         if (voice.looping) {
@@ -347,7 +510,7 @@ export function createBattleAudio({ AudioContextClass = globalThis.AudioContext 
           node.panner?.pan.setTargetAtTime(voice.pan, context.currentTime, SMOOTHING_SECONDS);
         } else {
           if (!firedOneShots.has(voice.id)) startVoice(voice, false);
-          firedOneShots.set(voice.id, now);
+          firedOneShots.set(voice.id, time);
         }
       }
       for (const [id, node] of loops) {
@@ -357,7 +520,7 @@ export function createBattleAudio({ AudioContextClass = globalThis.AudioContext 
         }
       }
       for (const [id, seen] of firedOneShots) {
-        if (now - seen > ONE_SHOT_MEMORY_MS) firedOneShots.delete(id);
+        if (time - seen > ONE_SHOT_MEMORY_MS) firedOneShots.delete(id);
       }
     });
   }
@@ -366,6 +529,7 @@ export function createBattleAudio({ AudioContextClass = globalThis.AudioContext 
   function silence() {
     for (const node of loops.values()) stopVoice(node);
     loops.clear();
+    quietly(stopMusic);
   }
 
   return {
@@ -374,8 +538,16 @@ export function createBattleAudio({ AudioContextClass = globalThis.AudioContext 
     silence,
     setVolume,
     setMuted,
+    setMusicEnabled,
     get muted() {
       return muted;
+    },
+    get musicEnabled() {
+      return musicEnabled;
+    },
+    /// The intensity the music is playing, or `null`.
+    get musicIntensity() {
+      return music?.intensity ?? null;
     },
     volume(category) {
       return volumes.get(category);

@@ -847,6 +847,30 @@ player starts after the first user gesture, the battle HUD has a Sound on/off
 toggle, and any audio failure is silence: no audio path reports back to the
 battle or stops the frame loop.
 
+### Battle music
+
+Every `BattleAudioFrame` also carries a `music` intensity from
+`crates/medieval-renderer/src/music.rs`. `BattleMusic::derive` is a pure
+function of the render snapshot and has five ordered states:
+
+- **Prelude** — deployment.
+- **Advance** — running, no formation in melee contact.
+- **Engaged** — a formation in core melee contact or cavalry in charge
+  `Contact`.
+- **Decisive** — a side with at least half of its remaining soldiers routed,
+  or with no soldiers left.
+- **Aftermath** — the battle is finished.
+
+Pausing keeps the current intensity. The player in `web/battle-audio.js` owns
+every transition: escalation, a new prelude and the aftermath switch at once,
+while a calmer intensity must persist for 6 s before the music follows it, so a
+melee that breaks off briefly does not drop the score. Changes crossfade over
+2.5 s. Each intensity is one procedurally synthesized 4 s bar (a D drone,
+quickening war drums, horn calls in the decisive phase) looping on the `music`
+category. `setMusicEnabled` turns music off without touching ambience or
+effects, and the sandbox HUD has a Music on/off toggle. Richer scores belong to
+content work, not to this layer.
+
 ### Group movement and queued attack-move
 
 `GroupMovementOrder` uses the selected units' integer centroid as its destination

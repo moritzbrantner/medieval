@@ -2,10 +2,20 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
-import { AUDIO_CATEGORIES, BATTLE_SOUNDS, createBattleAudio } from "../web/battle-audio.js";
+import {
+  AUDIO_CATEGORIES,
+  BATTLE_MUSIC,
+  BATTLE_SOUNDS,
+  MUSIC_DEESCALATION_MS,
+  createBattleAudio,
+} from "../web/battle-audio.js";
 
 const audioRust = await readFile(
   new URL("../crates/medieval-renderer/src/audio.rs", import.meta.url),
+  "utf8",
+);
+const musicRust = await readFile(
+  new URL("../crates/medieval-renderer/src/music.rs", import.meta.url),
   "utf8",
 );
 
@@ -61,6 +71,7 @@ class FakeAudioContext {
 
 function harness() {
   let context;
+  let time = 0;
   const audio = createBattleAudio({
     AudioContextClass: class extends FakeAudioContext {
       constructor() {
@@ -68,9 +79,16 @@ function harness() {
         context = this;
       }
     },
+    now: () => time,
   });
   assert.equal(audio.unlock(), true);
-  return { audio, context: () => context };
+  return {
+    audio,
+    context: () => context,
+    advance: (ms) => {
+      time += ms;
+    },
+  };
 }
 
 const wind = { id: 1, sound: "wind", category: "ambience", looping: true, gain: 0.45, pan: 0 };
@@ -102,6 +120,51 @@ test("beds follow their ids and one-shots fire once", () => {
   assert.equal(audio.activeLoops, 0);
 });
 
+test("every Rust music intensity has a synthesized bed in escalation order", () => {
+  const block = musicRust.match(/pub enum BattleMusic \{([\s\S]*?)\n\}/)[1];
+  const variants = [...block.matchAll(/^ {4}([A-Z][A-Za-z]+),$/gm)].map(
+    ([, name]) => name[0].toLowerCase() + name.slice(1),
+  );
+  assert.deepEqual(variants, [...BATTLE_MUSIC]);
+});
+
+test("music escalates at once, holds before calming and stops independently", () => {
+  const { audio, context, advance } = harness();
+  const frame = (music) => ({ voices: [wind], music });
+
+  audio.update(frame("prelude"));
+  assert.equal(audio.musicIntensity, "prelude");
+  audio.update(frame("engaged"));
+  assert.equal(audio.musicIntensity, "engaged", "escalation does not wait");
+  assert.equal(context().stopped.length, 1, "the prelude crossfades out");
+
+  audio.update(frame("advance"));
+  advance(MUSIC_DEESCALATION_MS - 1);
+  audio.update(frame("advance"));
+  assert.equal(audio.musicIntensity, "engaged", "a brief lull keeps the music");
+  audio.update(frame("engaged"));
+  advance(2);
+  audio.update(frame("advance"));
+  assert.equal(audio.musicIntensity, "engaged", "returning to the intensity resets the hold");
+  advance(MUSIC_DEESCALATION_MS);
+  audio.update(frame("advance"));
+  assert.equal(audio.musicIntensity, "advance");
+
+  audio.update(frame("aftermath"));
+  assert.equal(audio.musicIntensity, "aftermath", "the battle's end switches at once");
+
+  audio.setMusicEnabled(false);
+  assert.equal(audio.musicIntensity, null);
+  audio.update(frame("decisive"));
+  assert.equal(audio.musicIntensity, null, "disabled music stays silent");
+  assert.equal(audio.activeLoops, 1, "effects and ambience keep playing");
+  audio.setMusicEnabled(true);
+  audio.update(frame("decisive"));
+  assert.equal(audio.musicIntensity, "decisive");
+  audio.silence();
+  assert.equal(audio.musicIntensity, null);
+});
+
 test("volume categories, mute and missing audio stay presentation-only", () => {
   const { audio } = harness();
   assert.deepEqual(AUDIO_CATEGORIES, ["ambience", "effects", "music", "interface"]);
@@ -128,6 +191,8 @@ test("sandbox and desktop play Rust-projected audio without gating the battle", 
   );
   assert.match(sandbox, /battleAudio\.update\(battle_sandbox_audio_frame\(\)\)/);
   assert.match(html, /id="battle-sound"[^>]*aria-pressed="true"/);
+  assert.match(html, /id="battle-music"[^>]*aria-pressed="true"/);
+  assert.match(sandbox, /battleAudio\.setMusicEnabled\(!battleAudio\.musicEnabled\)/);
   assert.match(wasm, /BattleAudioFrame::project\(&sandbox\.snapshot\(\), !sandbox\.paused/);
   assert.match(launcher, /invoke\("native_battle_audio_frame"\)/);
   assert.match(native, /pub fn native_battle_audio_frame/);
