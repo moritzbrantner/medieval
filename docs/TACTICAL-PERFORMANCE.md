@@ -54,8 +54,8 @@ advancing one tick at a time.
   spent ammunition are applied after the volley and melee loops. Neither
   counter measures bytes or allocations inside copied units.
 - `targetCandidateVisits` counts visits in the remaining linear candidate scans:
-  attack-move acquisition, routed nearest-enemy search, and cavalry charge
-  interception. `indexedUnitLookups` counts id lookups, which binary-search the
+  attack-move acquisition (only while the unit has no eligible target to keep),
+  routed nearest-enemy search, and cavalry charge interception. `indexedUnitLookups` counts id lookups, which binary-search the
   id-ordered unit vector. Unrelated validation scans are outside both metrics.
 - `proximityQueries` counts tactical distance requests; `physicsContactQueries`
   counts requests that pass the adapter's axis rejection and call the shared

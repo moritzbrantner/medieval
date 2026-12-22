@@ -190,8 +190,7 @@ impl TacticalBattle {
             }
             let units = &self.units;
             let radius = unit.attack_range_mm().max(5_000);
-            let mut eligible = |enemy: &&TacticalUnit| {
-                counters.target_candidate_visits += 1;
+            let eligible = |enemy: &TacticalUnit, counters: &mut TacticalWorkCounters| {
                 enemy.side != unit.side
                     && enemy.state == TacticalUnitState::Formed
                     && measured_points_within_distance(
@@ -201,18 +200,21 @@ impl TacticalBattle {
                         radius,
                     )
             };
-            let retained = units
+            // A target that is still eligible is kept without looking at others.
+            if let Some(target_id) = unit.engagement_target.as_deref()
+                && find_unit(units, target_id, counters)
+                    .is_some_and(|enemy| eligible(enemy, counters))
+            {
+                continue;
+            }
+            counters.target_candidate_visits += units.len() as u64;
+            // Units are id-ordered and the first minimum wins, so equal
+            // distances resolve to the lowest id.
+            let target = units
                 .iter()
-                .filter(&mut eligible)
-                .find(|enemy| Some(enemy.id.as_str()) == unit.engagement_target.as_deref());
-            let target = retained.or_else(|| {
-                units.iter().filter(&mut eligible).min_by(|left, right| {
-                    point_distance_squared(unit.position, left.position)
-                        .cmp(&point_distance_squared(unit.position, right.position))
-                        .then_with(|| left.id.cmp(&right.id))
-                })
-            });
-            let target = target.map(|enemy| enemy.id.clone());
+                .filter(|enemy| eligible(enemy, counters))
+                .min_by_key(|enemy| point_distance_squared(unit.position, enemy.position))
+                .map(|enemy| enemy.id.clone());
             if self.units[index].engagement_target != target {
                 self.units[index].interrupt_charge();
                 self.units[index].engagement_target = target;
