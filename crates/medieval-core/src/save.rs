@@ -230,6 +230,14 @@ impl CampaignSave {
         }
 
         let army_ids = unique_ids(campaign.armies.iter().map(|army| army.id.as_str()), "army")?;
+        unique_ids(
+            campaign
+                .armies
+                .iter()
+                .filter_map(|army| army.commander.as_ref())
+                .map(|commander| commander.id.as_str()),
+            "commander",
+        )?;
         for army in &campaign.armies {
             if !faction_ids.contains(army.owner.as_str()) {
                 return invalid(format!(

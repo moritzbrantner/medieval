@@ -332,6 +332,12 @@ impl TacticalBattle {
 
             if self.units[index].can_receive_orders() || self.units[index].is_withdrawing() {
                 let shock = casualty_morale_shock(before, applied);
+                let shock = self.units[index]
+                    .campaign_provenance
+                    .as_ref()
+                    .map_or(shock, |provenance| {
+                        provenance.command.apply_to_morale_shock(shock)
+                    });
                 self.units[index].morale = self.units[index].morale.saturating_sub(shock);
                 if self.units[index].morale <= ROUT_MORALE_THRESHOLD {
                     self.units[index].state = if self.units[index].is_withdrawing() {

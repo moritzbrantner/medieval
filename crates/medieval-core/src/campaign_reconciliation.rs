@@ -19,7 +19,7 @@ impl CampaignState {
         }
         self.validate_pending_result_identity(result)?;
         let expected = self.pending_tactical_battle_seed()?;
-        if normalized_seed(&expected) != normalized_seed(&result.seed) {
+        if normalized_seed(&expected, &expected) != normalized_seed(&result.seed, &expected) {
             return Err(CampaignError::TacticalResultMismatch);
         }
 
@@ -185,14 +185,25 @@ fn validate_result(result: &TacticalBattleResult) -> Result<(), CampaignError> {
         .map_err(|error| CampaignError::InvalidTacticalResult(error.to_string()))
 }
 
-fn normalized_seed(seed: &TacticalBattleSeed) -> TacticalBattleSeed {
+/// Legacy seeds without per-army sources predate commanders, so a legacy
+/// single source takes the command `expected` records for that army.
+fn normalized_seed(seed: &TacticalBattleSeed, expected: &TacticalBattleSeed) -> TacticalBattleSeed {
     let mut seed = seed.clone();
-    for force in [&mut seed.attacker, &mut seed.defender] {
+    for (force, expected_force) in [
+        (&mut seed.attacker, &expected.attacker),
+        (&mut seed.defender, &expected.defender),
+    ] {
         if force.source_armies.is_none() {
             force.source_armies = match force.source_army_ids.as_slice() {
                 [id] => Some(vec![TacticalArmySeed {
                     army_id: id.clone(),
                     units: force.units.clone(),
+                    command: expected_force
+                        .source_armies
+                        .iter()
+                        .flatten()
+                        .find(|army| army.army_id == *id)
+                        .map_or(crate::CommandRating::ZERO, |army| army.command),
                 }]),
                 [] if force.units.is_empty() => Some(Vec::new()),
                 _ => None,

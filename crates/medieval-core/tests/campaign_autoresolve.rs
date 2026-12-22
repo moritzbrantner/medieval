@@ -11,6 +11,7 @@ fn campaign() -> CampaignState {
         archers: 7,
         knights: 1,
         moved_this_turn: false,
+        commander: None,
     });
     campaign.move_army("england-main", "paris").unwrap();
     campaign

@@ -1,8 +1,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Army, BattlePoint, BattleSide, CampaignError, CampaignState, FlatBattlefield, Formation,
-    TacticalBattle, TacticalError, TacticalUnit, UNIT_KINDS, UnitKind,
+    Army, BattlePoint, BattleSide, CampaignError, CampaignState, CommandRating, FlatBattlefield,
+    Formation, TacticalBattle, TacticalError, TacticalUnit, UNIT_KINDS, UnitKind,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -33,6 +33,10 @@ pub struct TacticalForceSeed {
 pub struct TacticalArmySeed {
     pub army_id: String,
     pub units: Vec<TacticalUnitSeed>,
+    /// Rating of the army's commander; every unit raised from this army
+    /// fights under it. Uncommanded armies omit it.
+    #[serde(default, skip_serializing_if = "CommandRating::is_zero")]
+    pub command: CommandRating,
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -77,15 +81,15 @@ impl TacticalBattle {
                         &mut units,
                         side,
                         &army.units,
-                        Some(&army.army_id),
+                        Some((&army.army_id, army.command)),
                         Some(army_index),
                     )?;
                 }
             } else {
                 // Old seeds remain playable. A single source can still be attributed
                 // exactly; aggregated legacy sources cannot yield an army result.
-                let source =
-                    (force.source_army_ids.len() == 1).then(|| force.source_army_ids[0].as_str());
+                let source = (force.source_army_ids.len() == 1)
+                    .then(|| (force.source_army_ids[0].as_str(), CommandRating::ZERO));
                 append_units(&mut units, side, &force.units, source, None)?;
             }
         }
@@ -108,7 +112,7 @@ fn append_units(
     units: &mut Vec<TacticalUnit>,
     side: BattleSide,
     roster: &[TacticalUnitSeed],
-    source_army_id: Option<&str>,
+    source: Option<(&str, CommandRating)>,
     army_index: Option<usize>,
 ) -> Result<(), TacticalError> {
     let count: u64 = roster
@@ -150,8 +154,8 @@ fn append_units(
                 100,
             )
             .with_combat_stats(crate::UnitCombatProfile::v1(entry.kind));
-            if let Some(army_id) = source_army_id {
-                unit = unit.with_campaign_provenance(army_id, soldiers);
+            if let Some((army_id, command)) = source {
+                unit = unit.with_campaign_provenance(army_id, soldiers, command);
             }
             units.push(unit);
             remaining -= u64::from(soldiers);
@@ -267,6 +271,7 @@ fn force_seed<'a>(faction_id: &str, armies: impl Iterator<Item = &'a Army>) -> T
         source_army_ids.push(army.id.clone());
         source_armies.push(TacticalArmySeed {
             army_id: army.id.clone(),
+            command: army.command_rating(),
             units: [
                 (UnitKind::Levy, army.levy),
                 (UnitKind::Spearmen, army.spearmen),
@@ -373,6 +378,7 @@ mod tests {
             archers: 3,
             knights: 2,
             moved_this_turn: false,
+            commander: None,
         });
         campaign.armies.reverse();
         campaign
