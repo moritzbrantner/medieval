@@ -13,16 +13,14 @@
 
 use std::f32::consts::TAU;
 
-use medieval_core::{
-    BattlePoint, BattleSide, CavalryChargeState, Facing, FlatBattlefield, TacticalTerrain,
-};
+use medieval_core::{BattlePoint, BattleSide, CavalryChargeState, Facing};
 use three_d_animation::{
     AnimationClip, AnimationTrack, Interpolation, Joint, Keyframe, KeyframeTrack, LoopMode, Mat4,
     Quat, Skeleton, Transform, TransformNode, world_matrices,
 };
 use three_d_core::Vec3;
 
-use crate::{RenderSoldierEvent, RenderUnitInstance, terrain::terrain_height_mm};
+use crate::{RenderSoldierEvent, RenderUnitInstance, terrain::GroundHeights};
 
 pub(crate) const JOINT_PELVIS: usize = 0;
 pub(crate) const JOINT_TORSO: usize = 1;
@@ -819,20 +817,25 @@ pub(crate) fn unit_gait(unit: &RenderUnitInstance, approach: Option<BattlePoint>
     }
 }
 
-/// Deterministic per-soldier value in `[0, 1)` from unit id and rank slot.
-fn soldier_hash01(unit_id: &str, soldier: usize) -> f32 {
-    let mut hash: u32 = 0x811c_9dc5;
-    for byte in unit_id.bytes().chain((soldier as u32).to_le_bytes()) {
-        hash ^= u32::from(byte);
-        hash = hash.wrapping_mul(0x0100_0193);
-    }
+/// Deterministic per-soldier value in `[0, 1)` from unit id hash and rank slot.
+fn soldier_hash01(id_hash: u32, soldier: usize) -> f32 {
+    let hash = fnv1a(id_hash, (soldier as u32).to_le_bytes());
     (hash >> 8) as f32 / (1_u32 << 24) as f32
+}
+
+const FNV_OFFSET: u32 = 0x811c_9dc5;
+
+fn fnv1a(hash: u32, bytes: impl IntoIterator<Item = u8>) -> u32 {
+    bytes.into_iter().fold(hash, |hash, byte| {
+        (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193)
+    })
 }
 
 /// Cycle phase in `[0, 1)` for one soldier of a looping clip at a core tick.
 /// One-shot clips are timed from their core event instead.
 pub(crate) fn soldier_phase(
     unit: &RenderUnitInstance,
+    id_hash: u32,
     state: AnimationState,
     tick: u64,
     soldier: usize,
@@ -850,7 +853,7 @@ pub(crate) fn soldier_phase(
         AnimationState::Defend => (ticks / DEFEND_CYCLE_TICKS, 1.0),
         AnimationState::Hit | AnimationState::Death => (0.0, 0.0),
     };
-    (cycles + jitter * soldier_hash01(&unit.unit_id, soldier)).fract()
+    (cycles + jitter * soldier_hash01(id_hash, soldier)).fract()
 }
 
 /// A unit's part in a melee or missile exchange, from core engagement state.
@@ -878,6 +881,8 @@ pub(crate) fn combat_stance(unit: &RenderUnitInstance, targeted_by_enemy: bool) 
 pub(crate) struct UnitAnimation {
     pub(crate) gait: UnitGait,
     pub(crate) stance: CombatStance,
+    /// Hash state of the unit id, shared by its soldiers' phase offsets.
+    id_hash: u32,
 }
 
 pub(crate) fn unit_animation(
@@ -888,6 +893,7 @@ pub(crate) fn unit_animation(
     UnitAnimation {
         gait: unit_gait(unit, approach),
         stance,
+        id_hash: fnv1a(FNV_OFFSET, unit.unit_id.bytes()),
     }
 }
 
@@ -937,7 +943,10 @@ pub(crate) fn soldier_animation(
         }
         (locomotion, _) => locomotion,
     };
-    (state, soldier_phase(unit, state, tick, soldier))
+    (
+        state,
+        soldier_phase(unit, animation.id_hash, state, tick, soldier),
+    )
 }
 
 /// Fallen soldiers still visible at `tick`: world center and death-clip
@@ -974,39 +983,43 @@ pub(crate) struct SoldierPresentation {
     pub(crate) pose_index: u32,
 }
 
-/// Terrain contact and body orientation for one soldier. Heights come from
-/// the core-owned `TacticalTerrain` contract and are used for presentation only.
-pub(crate) fn present_soldier(
-    terrain: TacticalTerrain,
-    battlefield: FlatBattlefield,
-    rig: &SoldierRig,
+/// What every soldier of one unit shares when standing on the terrain: the
+/// ground, the rig, the heading, and the body axes on level ground.
+pub(crate) struct UnitFooting<'a> {
+    ground: &'a GroundHeights,
+    rig: &'a SoldierRig,
     heading: [f32; 2],
-    state: AnimationState,
-    center: [f32; 3],
-    phase: f32,
-) -> SoldierPresentation {
-    let ground = |x: f32, z: f32| {
-        terrain_height_mm(
-            terrain,
-            battlefield,
-            BattlePoint::new(
-                x.round().clamp(0.0, battlefield.width_mm as f32) as u32,
-                z.round().clamp(0.0, battlefield.depth_mm as f32) as u32,
-            ),
-        ) as f32
-    };
+    level_axes: [[f32; 3]; 3],
+    /// No terrain sample of a soldier lies farther than this from its center.
+    reach_mm: f32,
+}
+
+impl<'a> UnitFooting<'a> {
+    pub(crate) fn new(ground: &'a GroundHeights, rig: &'a SoldierRig, heading: [f32; 2]) -> Self {
+        let sole_reach = rig
+            .feet
+            .iter()
+            .map(|foot| foot[0].abs() + foot[2].abs())
+            .fold(0.0, f32::max);
+        Self {
+            ground,
+            rig,
+            heading,
+            level_axes: body_axes(heading, [0.0; 2]),
+            reach_mm: SLOPE_SAMPLE_MM.max(sole_reach) + 1.0,
+        }
+    }
+}
+
+/// Body basis for a heading on ground with the given x and z height gradient:
+/// the body leans part of the way toward the terrain normal, bounded to a
+/// small tilt.
+fn body_axes(heading: [f32; 2], gradient: [f32; 2]) -> [[f32; 3]; 3] {
     let front = [heading[0], 0.0, heading[1]];
     let right = [heading[1], 0.0, -heading[0]];
-    // Slope alignment: lean the body part of the way toward the local terrain
-    // normal sampled around the soldier, bounded to a small tilt.
-    let [x, _, z] = center;
-    let gradient_x =
-        (ground(x + SLOPE_SAMPLE_MM, z) - ground(x - SLOPE_SAMPLE_MM, z)) / (2.0 * SLOPE_SAMPLE_MM);
-    let gradient_z =
-        (ground(x, z + SLOPE_SAMPLE_MM) - ground(x, z - SLOPE_SAMPLE_MM)) / (2.0 * SLOPE_SAMPLE_MM);
     let max_lean = MAX_SLOPE_TILT_RADIANS.tan();
-    let lean_x = (-gradient_x * SLOPE_ALIGNMENT).clamp(-max_lean, max_lean);
-    let lean_z = (-gradient_z * SLOPE_ALIGNMENT).clamp(-max_lean, max_lean);
+    let [lean_x, lean_z] =
+        gradient.map(|gradient| (-gradient * SLOPE_ALIGNMENT).clamp(-max_lean, max_lean));
     let up = normalize([lean_x, 1.0, lean_z]);
     let axis_x = normalize(cross(up, front));
     let axis_x = if axis_x[0] * right[0] + axis_x[2] * right[2] < 0.0 {
@@ -1015,9 +1028,40 @@ pub(crate) fn present_soldier(
         axis_x
     };
     let axis_z = normalize(cross(axis_x, up));
+    [axis_x, up, axis_z]
+}
+
+/// Terrain contact and body orientation for one soldier. Heights come from
+/// the core-owned `TacticalTerrain` contract and are used for presentation only.
+pub(crate) fn present_soldier(
+    footing: &UnitFooting<'_>,
+    state: AnimationState,
+    center: [f32; 3],
+    phase: f32,
+) -> SoldierPresentation {
+    let [x, _, z] = center;
+    let phase_bucket = ((phase * POSE_PHASES as f32) as usize).min(POSE_PHASES - 1);
+    let pose_index = pose_index(state, phase_bucket);
+    // Most soldiers stand inside one terrain cell, where every sample below
+    // would read the same height.
+    if let Some(height) = footing.ground.level_around(x, z, footing.reach_mm) {
+        return SoldierPresentation {
+            origin: [x, height, z],
+            axes: footing.level_axes,
+            foot_lift_mm: [0.0; 2],
+            pose_index,
+        };
+    }
+    let ground = |x: f32, z: f32| footing.ground.at(x, z);
+    let gradient_x =
+        (ground(x + SLOPE_SAMPLE_MM, z) - ground(x - SLOPE_SAMPLE_MM, z)) / (2.0 * SLOPE_SAMPLE_MM);
+    let gradient_z =
+        (ground(x, z + SLOPE_SAMPLE_MM) - ground(x, z - SLOPE_SAMPLE_MM)) / (2.0 * SLOPE_SAMPLE_MM);
+    let axes = body_axes(footing.heading, [gradient_x, gradient_z]);
+    let [axis_x, _, axis_z] = axes;
 
     // Foot planting and pelvis correction against the terrain under each sole.
-    let sole_ground = rig.feet.map(|foot| {
+    let sole_ground = footing.rig.feet.map(|foot| {
         let world_x = x + axis_x[0] * foot[0] + axis_z[0] * foot[2];
         let world_z = z + axis_x[2] * foot[0] + axis_z[2] * foot[2];
         ground(world_x, world_z)
@@ -1026,23 +1070,33 @@ pub(crate) fn present_soldier(
     let low = sole_ground[0].min(sole_ground[1]);
     let base = low.max(high - MAX_FOOT_LIFT_MM);
     let foot_lift_mm = sole_ground.map(|height| (height - base).clamp(0.0, MAX_FOOT_LIFT_MM));
-    let phase_bucket = ((phase * POSE_PHASES as f32) as usize).min(POSE_PHASES - 1);
     SoldierPresentation {
         origin: [x, base, z],
-        axes: [axis_x, up, axis_z],
+        axes,
         foot_lift_mm,
-        pose_index: pose_index(state, phase_bucket),
+        pose_index,
     }
 }
 
 #[cfg(test)]
 mod tests {
     use medieval_core::{
-        BattlefieldLocation, Formation, MovementOrder, TacticalBattle, TacticalUnit, UnitKind,
+        BattlefieldLocation, FlatBattlefield, Formation, MovementOrder, TacticalBattle,
+        TacticalUnit, UnitKind,
     };
 
     use super::*;
     use crate::{BattleRenderSnapshot, RenderViewState, character_assets::CharacterAssetPack};
+
+    fn phase_of(
+        unit: &RenderUnitInstance,
+        state: AnimationState,
+        tick: u64,
+        soldier: usize,
+    ) -> f32 {
+        let id_hash = unit_animation(unit, CombatStance::None, None).id_hash;
+        soldier_phase(unit, id_hash, state, tick, soldier)
+    }
 
     fn rig() -> SoldierRig {
         CharacterAssetPack::load().unwrap().soldier.rig
@@ -1365,12 +1419,13 @@ mod tests {
             .unwrap();
         let gait = unit_gait(unit, None);
         for (index, center) in unit.soldier_centers_mm.iter().enumerate() {
-            let phase = soldier_phase(unit, gait.locomotion, snapshot.tick, index);
+            let phase = phase_of(unit, gait.locomotion, snapshot.tick, index);
             let presentation = present_soldier(
-                snapshot.terrain,
-                snapshot.battlefield,
-                &rig,
-                gait.heading,
+                &UnitFooting::new(
+                    &GroundHeights::new(snapshot.terrain, snapshot.battlefield),
+                    &rig,
+                    gait.heading,
+                ),
                 gait.locomotion,
                 *center,
                 phase,
@@ -1396,12 +1451,12 @@ mod tests {
         );
         let unit = unit(&battle);
         let phases: Vec<f32> = (0..10)
-            .map(|index| soldier_phase(&unit, AnimationState::Idle, 7, index))
+            .map(|index| phase_of(&unit, AnimationState::Idle, 7, index))
             .collect();
         assert_eq!(
             phases,
             (0..10)
-                .map(|index| soldier_phase(&unit, AnimationState::Idle, 7, index))
+                .map(|index| phase_of(&unit, AnimationState::Idle, 7, index))
                 .collect::<Vec<_>>()
         );
         assert!(phases.iter().all(|phase| (0.0..1.0).contains(phase)));
@@ -1411,7 +1466,7 @@ mod tests {
                 .any(|pair| (pair[0] - pair[1]).abs() > 0.05)
         );
         // Marching cadence follows core speed: one walk stride per 1.4 m.
-        let walk = |tick| soldier_phase(&unit, AnimationState::Walk, tick, 0);
+        let walk = |tick| phase_of(&unit, AnimationState::Walk, tick, 0);
         assert!((walk(14) - walk(0)).abs() < 1e-4);
     }
 
@@ -1451,12 +1506,13 @@ mod tests {
                     heading: [0.6, 0.8],
                 };
                 for (index, center) in unit.soldier_centers_mm.iter().enumerate() {
-                    let phase = soldier_phase(&unit, locomotion, 3, index);
+                    let phase = phase_of(&unit, locomotion, 3, index);
                     let presentation = present_soldier(
-                        battle.terrain(),
-                        battle.battlefield(),
-                        &rig,
-                        gait.heading,
+                        &UnitFooting::new(
+                            &GroundHeights::new(battle.terrain(), battle.battlefield()),
+                            &rig,
+                            gait.heading,
+                        ),
                         gait.locomotion,
                         *center,
                         phase,
