@@ -55,6 +55,7 @@ impl CampaignState {
                     && source.units.iter().all(|unit| unit.surviving_soldiers == 0)
             })
         });
+        next.settle_successions();
         next.pending_tactical_result = Some(result.clone());
         next.validate_reconciled_tactical_state()?;
         *self = next;

@@ -153,6 +153,8 @@ impl CampaignState {
                 ));
             }
         }
+        // A ruler captured with his surrendering army is lost to his faction.
+        next.settle_successions();
         let report = TacticalCampaignReport {
             result: result.clone(),
             captured_province,

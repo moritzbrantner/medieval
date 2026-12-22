@@ -240,12 +240,14 @@ fn saves_version_commander_progression() {
         .unwrap();
     let mut v6: serde_json::Value = serde_json::from_str(&fresh).unwrap();
     v6["schemaVersion"] = serde_json::json!(6);
+    remove_courts(&mut v6);
     for army in v6["campaign"]["armies"].as_array_mut().unwrap() {
         army.as_object_mut().unwrap().remove("establishment");
     }
     assert!(CampaignSave::from_json(&v6.to_string()).is_ok());
     let mut old: serde_json::Value = serde_json::from_str(&fresh).unwrap();
     old["schemaVersion"] = serde_json::json!(7);
+    remove_courts(&mut old);
     let loaded = CampaignSave::from_json(&old.to_string()).unwrap();
     assert_eq!(
         loaded.schema_version,
@@ -319,4 +321,10 @@ fn staged_tactical_battles_keep_commander_outcomes_across_save_and_load() {
         loaded.apply_tactical_battle_result(&result).unwrap(),
         report
     );
+}
+
+fn remove_courts(document: &mut serde_json::Value) {
+    for faction in document["campaign"]["factions"].as_array_mut().unwrap() {
+        faction.as_object_mut().unwrap().remove("court");
+    }
 }

@@ -54,6 +54,7 @@ pub use deployment::siege::{
 };
 mod settlement;
 mod siege_engine;
+mod succession;
 pub use settlement::{
     SETTLEMENT_LEVELS, SettlementLevel, SettlementLevelSpec, SettlementUpgradeOption,
     SettlementUpgradeOrder, SettlementUpgradeRequirement,
@@ -61,6 +62,10 @@ pub use settlement::{
 pub use siege_engine::{
     CATAPULT_AMMUNITION, CATAPULT_MAX_RANGE_MM, CATAPULT_MIN_RANGE_MM, CATAPULT_RELOAD_PULSES,
     SiegeEngineKind, SiegeEngineSetup, SiegeEngineStatus, SiegeEngineTarget,
+};
+pub use succession::{
+    Court, CourtCharacter, CourtProfile, CrisisProfile, SUCCESSION_CRISIS_TURNS,
+    SUCCESSION_SETTLEMENT_COST, SuccessionCrisis,
 };
 mod tactical;
 mod taxation;
@@ -111,6 +116,10 @@ const STARTING_COMMAND_RATING: CommandRating = match CommandRating::new(3) {
     Some(rating) => rating,
     None => panic!("starting command rating must be in range"),
 };
+const STARTING_HEIR_COMMAND_RATING: CommandRating = match CommandRating::new(2) {
+    Some(rating) => rating,
+    None => panic!("starting heir command rating must be in range"),
+};
 pub(crate) const UNIT_KINDS: [UnitKind; 4] = [
     UnitKind::Levy,
     UnitKind::Spearmen,
@@ -152,6 +161,10 @@ pub struct Faction {
     pub name: String,
     pub treasury: u32,
     pub last_economy_turn: Option<u32>,
+    /// Ruler, heirs and courtiers. Saves before schema 9 load without one and
+    /// are migrated.
+    #[serde(default, skip_serializing_if = "Court::is_empty")]
+    pub court: Court,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -366,6 +379,10 @@ pub enum CampaignError {
         building: String,
         required: String,
     },
+    SuccessionCrisis(String),
+    NoSuccessionCrisis(String),
+    CharacterNotFound(String),
+    CharacterIsRuler(String),
 }
 
 impl fmt::Display for CampaignError {
@@ -495,6 +512,20 @@ impl fmt::Display for CampaignError {
                 building,
                 required,
             } => write!(formatter, "{building} in {province} requires {required}"),
+            Self::SuccessionCrisis(faction) => write!(
+                formatter,
+                "{faction} is in a succession crisis and its lords withhold levies until a ruler is crowned"
+            ),
+            Self::NoSuccessionCrisis(faction) => {
+                write!(formatter, "{faction} is not in a succession crisis")
+            }
+            Self::CharacterNotFound(character) => write!(
+                formatter,
+                "{character} is not a living character of the active faction"
+            ),
+            Self::CharacterIsRuler(character) => {
+                write!(formatter, "{character} already rules and cannot be an heir")
+            }
         }
     }
 }
@@ -655,6 +686,7 @@ impl CampaignState {
             return Ok(None);
         }
 
+        self.advance_succession_crisis(faction_index);
         self.complete_settlement_upgrades()?;
         self.complete_construction()?;
         self.replenish_recruitment_pools();
@@ -767,6 +799,25 @@ impl CampaignState {
     }
 }
 
+/// Each kingdom starts ruled by the commander of its field army, with two
+/// heirs of equal standing waiting at court.
+fn starting_court(ruler: &str, heirs: [(&str, &str); 2]) -> Court {
+    Court {
+        ruler: Some(ruler.to_owned()),
+        heirs: heirs.iter().map(|(id, _)| (*id).to_owned()).collect(),
+        courtiers: heirs
+            .iter()
+            .map(|(id, name)| Commander {
+                id: (*id).to_owned(),
+                name: (*name).to_owned(),
+                command: STARTING_HEIR_COMMAND_RATING,
+                ..Commander::default()
+            })
+            .collect(),
+        crisis: None,
+    }
+}
+
 #[must_use]
 pub fn new_campaign() -> CampaignState {
     new_campaign_with_province_definitions(default_province_definitions())
@@ -782,12 +833,26 @@ pub fn new_campaign_with_province_definitions(
             name: "Kingdom of England".into(),
             treasury: 1_200,
             last_economy_turn: Some(1),
+            court: starting_court(
+                "england-commander-1",
+                [
+                    ("england-heir-1", "William Rufus"),
+                    ("england-heir-2", "Henry Beauclerc"),
+                ],
+            ),
         },
         Faction {
             id: "france".into(),
             name: "Kingdom of France".into(),
             treasury: 1_200,
             last_economy_turn: None,
+            court: starting_court(
+                "france-commander-1",
+                [
+                    ("france-heir-1", "Louis the Fat"),
+                    ("france-heir-2", "Hugh of Vermandois"),
+                ],
+            ),
         },
     ];
     let armies = vec![
@@ -802,7 +867,7 @@ pub fn new_campaign_with_province_definitions(
             moved_this_turn: false,
             commander: Some(Commander {
                 id: "england-commander-1".into(),
-                name: "Sir Hugh of Ashford".into(),
+                name: "William, King of the English".into(),
                 command: STARTING_COMMAND_RATING,
                 ..Commander::default()
             }),
@@ -824,7 +889,7 @@ pub fn new_campaign_with_province_definitions(
             moved_this_turn: false,
             commander: Some(Commander {
                 id: "france-commander-1".into(),
-                name: "Gautier de Vaux".into(),
+                name: "Philip, King of the Franks".into(),
                 command: STARTING_COMMAND_RATING,
                 ..Commander::default()
             }),
