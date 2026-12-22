@@ -12,10 +12,16 @@
 //! - **Tactical morale:** casualty morale shock on a unit raised from a
 //!   commanded army shrinks by [`MORALE_SHOCK_REDUCTION_PERCENT_PER_COMMAND`]
 //!   percent per rating point of that army's commander.
+//!
+//! Both rules use the commander's *effective* command: the base rating plus
+//! experience levels and trait command bonuses, clamped to the valid range.
+//! Progression, traits and battle death live in `commander_progression`.
 
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
+
+use crate::CommanderRecord;
 
 /// Highest command rating a commander can hold.
 pub const MAX_COMMAND_RATING: u8 = 5;
@@ -103,12 +109,28 @@ impl fmt::Display for CommandRatingOutOfRange {
 
 /// A persistent character leading one army. `id` is stable across saves,
 /// movement and reinforcement and unique within a campaign.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+///
+/// `command` is the base rating; experience levels and traits adjust it (see
+/// [`Commander::effective_command`]). Commanders from saves before schema 8
+/// load with no experience, service record or traits.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Commander {
     pub id: String,
     pub name: String,
     pub command: CommandRating,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub experience: u32,
+    #[serde(default, skip_serializing_if = "CommanderRecord::is_empty")]
+    pub record: CommanderRecord,
+    /// Earned trait ids from the packaged trait catalog, in the order earned.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub traits: Vec<String>,
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+const fn is_zero(value: &u32) -> bool {
+    *value == 0
 }
 
 #[cfg(test)]
