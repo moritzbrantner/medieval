@@ -84,21 +84,29 @@ impl NativeBattleSession {
         let ticks = u32::try_from(self.tick_remainder.as_nanos() / u128::from(tick_nanos))
             .expect("a one-second frame interval fits in u32 ticks");
         self.tick_remainder -= Duration::from_nanos(u64::from(ticks) * tick_nanos);
-        let previous_tick = self.battle.tick();
-        if self.battle.campaign_seed().is_some() && previous_tick == 0 {
+        let plan_interval = u64::from(TACTICAL_TICKS_PER_SECOND);
+        if self.battle.campaign_seed().is_some() && self.battle.tick() == 0 {
             // The opponent plans its first orders on the deployed layout.
             self.battle
                 .plan_opponent_orders(BattleSide::Defender)
                 .expect("core opponent planning uses only valid active units");
         }
-        self.battle.advance_ticks(ticks);
-        let plan_interval = u64::from(TACTICAL_TICKS_PER_SECOND);
-        if self.battle.campaign_seed().is_some()
-            && previous_tick / plan_interval != self.battle.tick() / plan_interval
-        {
-            self.battle
-                .plan_opponent_orders(BattleSide::Defender)
-                .expect("core opponent planning uses only valid active units");
+        // Batches end at the replanning ticks, so the same tick sees the same
+        // opponent orders no matter how ticks were grouped into frames.
+        let mut remaining = ticks;
+        while remaining > 0 && self.battle.state() == TacticalBattleState::Running {
+            let into_interval = u32::try_from(self.battle.tick() % plan_interval)
+                .expect("the planning interval fits in u32 ticks");
+            let batch = remaining.min(TACTICAL_TICKS_PER_SECOND - into_interval);
+            self.battle.advance_ticks(batch);
+            remaining -= batch;
+            if self.battle.campaign_seed().is_some()
+                && self.battle.tick().is_multiple_of(plan_interval)
+            {
+                self.battle
+                    .plan_opponent_orders(BattleSide::Defender)
+                    .expect("core opponent planning uses only valid active units");
+            }
         }
         self.controls.sync_with_battle(&self.battle);
     }
@@ -883,6 +891,63 @@ mod tests {
                 .filter(|unit| unit.side() == BattleSide::Defender)
                 .all(|unit| unit.engagement_target().is_some())
         );
+    }
+
+    #[test]
+    fn native_campaign_battles_do_not_depend_on_frame_timing() {
+        let mut campaign = medieval_core::new_campaign();
+        campaign.move_army("england-main", "paris").unwrap();
+        let seed = campaign.pending_tactical_battle_seed().unwrap();
+        let play = |frame: Duration| {
+            let mut battle = TacticalBattle::from_campaign_seed(
+                FlatBattlefield::new(120_000, 80_000),
+                seed.clone(),
+            )
+            .unwrap();
+            // Send every attacker across the field so the nearest enemy, and
+            // with it the opponent's plan, keeps changing.
+            let attackers: Vec<_> = battle
+                .units()
+                .iter()
+                .filter(|unit| unit.side() == BattleSide::Attacker)
+                .map(|unit| unit.id().to_owned())
+                .collect();
+            let target = battle
+                .units()
+                .iter()
+                .find(|unit| unit.side() == BattleSide::Defender)
+                .unwrap()
+                .id()
+                .to_owned();
+            for id in attackers {
+                battle.issue_engagement_order(&id, &target).unwrap();
+            }
+            let mut session = NativeBattleSession {
+                controls: TacticalControls::new(&battle, BattleSide::Attacker),
+                battle,
+                player_side: BattleSide::Attacker,
+                input: DesktopInputState::default(),
+                last_tick_at: None,
+                tick_remainder: Duration::ZERO,
+            };
+            let start = Instant::now();
+            let end = Duration::from_secs(63);
+            let mut at = Duration::ZERO;
+            while at < end {
+                session.advance_to(start + at);
+                at += frame;
+            }
+            session.advance_to(start + end);
+            session.battle
+        };
+        let smooth = play(Duration::from_millis(50));
+        for slow in [350, 700, 900] {
+            assert_eq!(
+                play(Duration::from_millis(slow)),
+                smooth,
+                "{slow} ms frames"
+            );
+        }
     }
 
     #[test]
