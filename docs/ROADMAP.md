@@ -73,6 +73,7 @@ Both are owner-approved product intent, not evidence that the campaign features 
 - Armies pay core-owned upkeep per unit kind, proportional to current strength, at each owner turn start. The treasury never goes negative: an unpaid share becomes deterministic desertion that can deplete and disband formations (#112).
 - Surviving formations in an owned province replenish at most one batch per owner turn up to their recruited establishment, paying gold pro rata; tactical casualties flow into this path (#112).
 - `treasury_forecast` projects the player's next owner-turn income, upkeep, desertion, and replenishment before the turn ends (#112).
+- `economy_overview` wraps that forecast with per-province income and the paid-for construction and recruitment still in progress; the campaign sidebar's Treasury panel renders it with drill-downs and refreshes after every legal command (#114).
 - Province UI displays treasury, queue state, costs, availability, and rejection reasons returned by Rust.
 
 **Exit:** territory generates resources and those resources become military force without duplicating economic rules in JavaScript.

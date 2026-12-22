@@ -77,11 +77,27 @@ test("buildings, prerequisites, and construction rules come from Rust", () => {
 });
 
 test("treasury forecast, upkeep, and desertion are projected from Rust", () => {
-  assert.match(script, /invoke\("treasury_forecast"\)/);
+  assert.match(script, /invoke\("economy_overview"\)/);
   assert.match(script, /forecast\.upkeepPaid/);
   assert.match(script, /forecast\.upkeepUnpaid/);
   assert.match(script, /forecast\.treasuryAfter/);
   assert.doesNotMatch(script, /batchUpkeep|upkeepByUnit|upkeepRates/);
+});
+
+test("treasury breakdown and commitments come from the Rust economy overview", () => {
+  assert.match(script, /economy\.treasury\b/);
+  assert.match(script, /economy\.incomeSources/);
+  assert.match(script, /economy\.constructionCommitted/);
+  assert.match(script, /economy\.recruitmentCommitted/);
+  assert.match(script, /economy\.recruitmentUpkeep/);
+  // Every legal campaign command refreshes the overview with the campaign.
+  const refreshes = script.match(/await refreshCampaignWinner\(\);/g) ?? [];
+  assert.ok(refreshes.length >= 6);
+  assert.match(script, /async function refreshCampaignWinner\(\) \{[^}]*await refreshEconomy\(\);/);
+  // No economic arithmetic in JavaScript: no sums, reductions, or rate tables
+  // over income, upkeep, or commitments.
+  const economyCode = script.slice(script.indexOf("function renderEconomy"), script.indexOf("function renderCampaignOutcome"));
+  assert.doesNotMatch(economyCode, /\.reduce\(|[+\-*]=|\b(cost|upkeep|income|treasury\w*)\s*[+\-*/]\s*\w/i);
 });
 
 test("siege presentation follows the Rust battle seed, not province fields", () => {

@@ -5,8 +5,8 @@ use std::{
 };
 
 use medieval_core::{
-    BuildingId, CampaignSave, CampaignState, ProvinceConstruction, RecruitmentOption,
-    SettlementUpgradeOption, TacticalBattleResult, TacticalBattleSeed, TreasuryForecast, UnitKind,
+    BuildingId, CampaignSave, CampaignState, EconomyOverview, ProvinceConstruction,
+    RecruitmentOption, SettlementUpgradeOption, TacticalBattleResult, TacticalBattleSeed, UnitKind,
     new_campaign as fresh_campaign,
 };
 use medieval_core::{ProvinceTaxation, TaxPolicy};
@@ -196,11 +196,11 @@ fn campaign_winner(state: State<'_, GameState>) -> Result<Option<String>, String
 }
 
 #[tauri::command]
-fn treasury_forecast(state: State<'_, GameState>) -> Result<TreasuryForecast, String> {
+fn economy_overview(state: State<'_, GameState>) -> Result<EconomyOverview, String> {
     let session = lock_session(&state)?;
     session
         .campaign
-        .treasury_forecast(&session.player_faction)
+        .economy_overview(&session.player_faction)
         .map_err(|error| error.to_string())
 }
 
@@ -545,7 +545,7 @@ pub fn run() {
             campaign_state,
             campaign_player_faction,
             campaign_winner,
-            treasury_forecast,
+            economy_overview,
             start_new_campaign,
             save_campaign,
             load_campaign,
