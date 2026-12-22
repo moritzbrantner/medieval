@@ -436,6 +436,7 @@ fn source_rosters(force: &TacticalForceSeed) -> Result<Vec<TacticalArmySeed>, Ta
         None if force.source_army_ids.len() == 1 => Ok(vec![TacticalArmySeed {
             army_id: force.source_army_ids[0].clone(),
             units: force.units.clone(),
+            command: crate::CommandRating::ZERO,
         }]),
         None if force.source_army_ids.is_empty() && force.units.is_empty() => Ok(Vec::new()),
         None => Err(TacticalResultError::MissingArmyProvenance),

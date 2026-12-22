@@ -190,6 +190,9 @@ pub struct MovementOrder {
 pub struct TacticalUnitProvenance {
     pub source_army_id: String,
     pub initial_soldiers: u16,
+    /// Rating of the source army's commander; softens casualty morale shock.
+    #[serde(default, skip_serializing_if = "crate::CommandRating::is_zero")]
+    pub command: crate::CommandRating,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

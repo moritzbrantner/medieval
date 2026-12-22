@@ -46,10 +46,16 @@ impl TacticalUnit {
         }
     }
 
-    pub(crate) fn with_campaign_provenance(mut self, army_id: &str, initial_soldiers: u16) -> Self {
+    pub(crate) fn with_campaign_provenance(
+        mut self,
+        army_id: &str,
+        initial_soldiers: u16,
+        command: crate::CommandRating,
+    ) -> Self {
         self.campaign_provenance = Some(TacticalUnitProvenance {
             source_army_id: army_id.to_owned(),
             initial_soldiers,
+            command,
         });
         self
     }

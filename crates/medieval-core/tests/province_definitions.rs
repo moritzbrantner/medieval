@@ -8,11 +8,22 @@ fn document() -> ProvinceDefinitionDocument {
     default_province_definitions().document().clone()
 }
 /// The pre-settlement-level v2 fixture, with the packaged initial levels
-/// applied (and the recruitment pools they unlock refilled): the only
-/// bootstrap difference introduced by settlement levels.
+/// applied (and the recruitment pools they unlock refilled) and the starting
+/// commanders attached: the only bootstrap differences introduced since.
 fn legacy_bootstrap_with_packaged_levels() -> CampaignSave {
     let mut legacy =
         CampaignSave::from_json(include_str!("fixtures/six-provinces-save-v2.json")).unwrap();
+    let bootstrap = new_campaign();
+    for army in &mut legacy.campaign.armies {
+        assert!(army.commander.is_none());
+        army.commander = bootstrap
+            .armies
+            .iter()
+            .find(|candidate| candidate.id == army.id)
+            .unwrap()
+            .commander
+            .clone();
+    }
     assert!(
         legacy
             .campaign

@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Army, BattleSide, BuildingId, CampaignError, CampaignState,
+    Army, BattleSide, BuildingId, CampaignError, CampaignState, CommandRating,
     TACTICAL_BATTLE_RESULT_SCHEMA_VERSION, TacticalArmyResult, TacticalBattleResult,
     TacticalFinishReason, TacticalUnitResult, UnitKind,
 };
@@ -57,6 +57,12 @@ pub struct BattleReport {
     pub from_province: String,
     pub target_province: String,
     pub defender_modifier_percent: u32,
+    /// Best commander rating on each side; reports from before commanders
+    /// load as uncommanded.
+    #[serde(default, skip_serializing_if = "CommandRating::is_zero")]
+    pub attacker_command: CommandRating,
+    #[serde(default, skip_serializing_if = "CommandRating::is_zero")]
+    pub defender_command: CommandRating,
     pub attacker_score: u64,
     pub defender_score: u64,
     pub attacker_before: ArmyRoster,
@@ -99,8 +105,24 @@ impl CampaignState {
         let attacker_before = roster_from_army(&self.armies[attacker_index]);
         let defender_before = roster_from_indices(&self.armies, &defender_indices);
 
-        let attacker_score = rolled_score(attacker_before.strength(), seed, 0xA771_A771);
-        let defender_raw = rolled_score(defender_before.strength(), seed, 0xD3F3_D3F3);
+        // Each side fights under its best commander; a defending stack of
+        // several armies does not add their ratings together.
+        let attacker_command = self.armies[attacker_index].command_rating();
+        let defender_command = defender_indices
+            .iter()
+            .map(|index| self.armies[*index].command_rating())
+            .max()
+            .unwrap_or_default();
+        let attacker_score = attacker_command.apply_to_score(rolled_score(
+            attacker_before.strength(),
+            seed,
+            0xA771_A771,
+        ));
+        let defender_raw = defender_command.apply_to_score(rolled_score(
+            defender_before.strength(),
+            seed,
+            0xD3F3_D3F3,
+        ));
         let defender_score =
             defender_raw.saturating_mul(u64::from(100 + DEFENDER_MODIFIER_PERCENT)) / 100;
 
@@ -217,6 +239,8 @@ impl CampaignState {
             from_province: pending.from_province,
             target_province: pending.target_province,
             defender_modifier_percent: DEFENDER_MODIFIER_PERCENT,
+            attacker_command,
+            defender_command,
             attacker_score,
             defender_score,
             attacker_before,
