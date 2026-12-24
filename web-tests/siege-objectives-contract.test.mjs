@@ -11,10 +11,12 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
+import { readRustModule } from "./support/rust-source.mjs";
+
 const [html, script, wasm, architecture] = await Promise.all([
   readFile(new URL("../web/battle.html", import.meta.url), "utf8"),
   readFile(new URL("../web/battle-sandbox.js", import.meta.url), "utf8"),
-  readFile(new URL("../web-battle-wasm/src/lib.rs", import.meta.url), "utf8"),
+  readRustModule("web-battle-wasm/src/"),
   readFile(new URL("../docs/BATTLE-ARCHITECTURE.md", import.meta.url), "utf8"),
 ]);
 
