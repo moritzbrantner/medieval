@@ -1,5 +1,10 @@
 import { defineConfig } from "@playwright/test";
 
+import { browserTestPort } from "./e2e/support/test-port.mjs";
+
+const port = browserTestPort();
+const baseURL = `http://127.0.0.1:${port}`;
+
 export default defineConfig({
   testDir: "./e2e",
   timeout: 30_000,
@@ -8,7 +13,7 @@ export default defineConfig({
   workers: 1,
   reporter: "line",
   use: {
-    baseURL: "http://127.0.0.1:4173",
+    baseURL,
     headless: true,
     viewport: { width: 1280, height: 900 },
     launchOptions: {
@@ -21,8 +26,8 @@ export default defineConfig({
   },
   projects: [{ name: "chromium", use: { browserName: "chromium" } }],
   webServer: {
-    command: "python3 -m http.server 4173 --directory web --bind 127.0.0.1",
-    url: "http://127.0.0.1:4173/battle.html",
+    command: `python3 -m http.server ${port} --directory web --bind 127.0.0.1`,
+    url: `${baseURL}/battle.html`,
     reuseExistingServer: false,
     timeout: 15_000,
   },
