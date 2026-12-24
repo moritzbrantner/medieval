@@ -1,5 +1,6 @@
 use std::{cell::RefCell, cmp::Ordering, collections::BTreeSet};
 
+use medieval_controls::{TacticalControlRequest, TacticalControls};
 use medieval_core::{
     BattlePoint, BattleSide, BattlefieldLocation, DeploymentZone, FlatBattlefield, Formation,
     MovementMode, SIEGE_CAPTURE_MAX_PROGRESS, SiegeObjectiveStatus, TACTICAL_TICKS_PER_SECOND,
@@ -14,16 +15,12 @@ use serde::{Deserialize, Serialize};
 use wasm_bindgen::{JsCast, prelude::*};
 use web_sys::HtmlCanvasElement;
 
-mod controls;
-use controls::{TacticalControlRequest, TacticalControls};
-
 const MAX_FRAME_DELTA_MS: f64 = 250.0;
 /// Tick budget per frame at 1×; the scheduler scales it with the simulation
 /// speed so a fast speed is not silently capped back towards 1×.
 const MAX_TICKS_PER_FRAME: u32 = 5;
 const PLAYER_SIDE: BattleSide = BattleSide::Attacker;
 const OPPONENT_SIDE: BattleSide = BattleSide::Defender;
-const OPPONENT_REPLAN_TICKS: u64 = TACTICAL_TICKS_PER_SECOND as u64;
 const PICK_PADDING_PX: f64 = 14.0;
 const PICK_FALLBACK_RADIUS_PX: f64 = 44.0;
 const ARCHER_RANGE_MM: u32 = 25_000;
@@ -341,7 +338,6 @@ struct BrowserSandbox {
     controls: TacticalControls,
     last_frame_ms: Option<f64>,
     tick_accumulator: f64,
-    last_opponent_plan_tick: u64,
     paused: bool,
     speed: SimulationSpeed,
     initial_army: SandboxArmySelection,
@@ -385,16 +381,11 @@ impl BrowserSandbox {
             })?;
         surface.configure(&device, &config);
 
-        let mut battle = match &campaign_seed {
-            Some(seed) => TacticalBattle::from_campaign_seed(
-                FlatBattlefield::new(120_000, 80_000),
-                seed.clone(),
-            )
-            .and_then(TacticalBattle::into_deployment)
-            .map_err(|error| error.to_string())?,
+        let battle = match &campaign_seed {
+            Some(seed) => TacticalBattle::open_campaign_battle(seed.clone())
+                .map_err(|error| error.to_string())?,
             None => sample_battle(initial_army, location)?,
         };
-        drive_opponent(&mut battle)?;
         let controls = TacticalControls::new(&battle, PLAYER_SIDE);
         let snapshot = BattleRenderSnapshot::capture(&battle, &controls.render_view(&battle));
         let mut renderer = GpuBattleRenderer::new(&device, config.format);
@@ -410,7 +401,6 @@ impl BrowserSandbox {
             controls,
             last_frame_ms: None,
             tick_accumulator: 0.0,
-            last_opponent_plan_tick: 0,
             paused: false,
             speed: SimulationSpeed::default(),
             initial_army,
@@ -429,13 +419,11 @@ impl BrowserSandbox {
         if self.initial_campaign_seed.is_some() {
             return Err("campaign battles cannot reset or change their battlefield".to_owned());
         }
-        let mut battle = sample_battle(self.initial_army, location)?;
-        drive_opponent(&mut battle)?;
+        let battle = sample_battle(self.initial_army, location)?;
         self.controls = TacticalControls::new(&battle, PLAYER_SIDE);
         self.battle = battle;
         self.last_frame_ms = None;
         self.tick_accumulator = 0.0;
-        self.last_opponent_plan_tick = 0;
         self.paused = false;
         self.render()
     }
@@ -459,11 +447,7 @@ impl BrowserSandbox {
                 (self.tick_accumulator.floor() as u32).min(self.speed.max_ticks_per_frame());
             if scheduled_ticks > 0 {
                 self.tick_accumulator -= f64::from(scheduled_ticks);
-                run_ticks(
-                    &mut self.battle,
-                    &mut self.last_opponent_plan_tick,
-                    scheduled_ticks,
-                )?;
+                advance(&mut self.battle, &mut self.controls, scheduled_ticks)?;
                 if self.outcome().is_some() {
                     self.paused = true;
                 }
@@ -480,8 +464,9 @@ impl BrowserSandbox {
         if deploying && self.battle.state() == TacticalBattleState::Running {
             // Start battle: the opponent plans its first orders on the
             // deployed tick-0 layout, and the 1x schedule starts fresh.
-            drive_opponent(&mut self.battle)?;
-            self.last_opponent_plan_tick = self.battle.tick();
+            self.battle
+                .plan_opponent_orders(OPPONENT_SIDE)
+                .map_err(|error| error.to_string())?;
             self.tick_accumulator = 0.0;
             self.last_frame_ms = None;
         }
@@ -562,20 +547,7 @@ impl BrowserSandbox {
                 } else if let Some(point) =
                     battlefield_point(&snapshot, x_px, y_px, width_px, height_px)
                 {
-                    TacticalControlRequest {
-                        kind: if self.controls.attack_move_armed() {
-                            "attackMoveSelected"
-                        } else if shift && !control {
-                            "moveAndFaceSelected"
-                        } else {
-                            "moveSelected"
-                        }
-                        .to_owned(),
-                        queued: Some(control),
-                        x_mm: Some(point.x_mm),
-                        y_mm: Some(point.y_mm),
-                        ..TacticalControlRequest::default()
-                    }
+                    self.controls.ground_order(point, shift, control)
                 } else {
                     return Ok(());
                 };
@@ -753,7 +725,7 @@ impl BrowserSandbox {
             selected_units: selected.into_iter().map(str::to_owned).collect(),
             control_groups: self
                 .controls
-                .control_groups(&self.battle)
+                .control_groups()
                 .into_iter()
                 .map(|(group, unit_ids)| ControlGroupStatus { group, unit_ids })
                 .collect(),
@@ -1010,36 +982,18 @@ fn unit(
     })
 }
 
-/// Runs `ticks` fixed simulation ticks. Batches are split at opponent
-/// replanning boundaries so the same tick sees the same opponent orders no
-/// matter how the frame scheduler grouped ticks into frames.
-fn run_ticks(
+/// Runs `ticks` fixed simulation ticks against the planned opponent and drops
+/// units they took out of the player's hands from the selection.
+fn advance(
     battle: &mut TacticalBattle,
-    last_opponent_plan_tick: &mut u64,
+    controls: &mut TacticalControls,
     ticks: u32,
 ) -> Result<(), String> {
-    let mut remaining = ticks;
-    while remaining > 0 && battle.state() == TacticalBattleState::Running {
-        let until_replan = (*last_opponent_plan_tick + OPPONENT_REPLAN_TICKS)
-            .saturating_sub(battle.tick())
-            .max(1);
-        let pending_ticks = remaining.min(u32::try_from(until_replan).unwrap_or(u32::MAX));
-        battle.advance_ticks(pending_ticks);
-        remaining -= pending_ticks;
-        if battle.state() == TacticalBattleState::Running
-            && battle.tick().saturating_sub(*last_opponent_plan_tick) >= OPPONENT_REPLAN_TICKS
-        {
-            drive_opponent(battle)?;
-            *last_opponent_plan_tick = battle.tick();
-        }
-    }
-    Ok(())
-}
-
-fn drive_opponent(battle: &mut TacticalBattle) -> Result<(), String> {
     battle
-        .plan_opponent_orders(BattleSide::Defender)
-        .map_err(|error| error.to_string())
+        .advance_ticks_against_opponent(ticks, OPPONENT_SIDE)
+        .map_err(|error| error.to_string())?;
+    controls.sync_with_battle(battle);
+    Ok(())
 }
 
 fn validate_viewport(x: f64, y: f64, width: f64, height: f64) -> Result<(), String> {
@@ -1536,14 +1490,14 @@ mod tests {
         };
         for location in BattlefieldLocation::ALL {
             let mut reference = sample_battle(selection, location).unwrap();
-            drive_opponent(&mut reference).unwrap();
+            reference.begin_battle().unwrap();
             let mut batched = reference.clone();
-            let (mut reference_plan, mut batched_plan) = (0, 0);
+            let mut controls = TacticalControls::new(&reference, PLAYER_SIDE);
             for _ in 0..90 {
-                run_ticks(&mut reference, &mut reference_plan, 1).unwrap();
+                advance(&mut reference, &mut controls, 1).unwrap();
             }
             for _ in 0..30 {
-                run_ticks(&mut batched, &mut batched_plan, 3).unwrap();
+                advance(&mut batched, &mut controls, 3).unwrap();
             }
             assert_eq!(batched.tick(), reference.tick());
             assert_eq!(batched, reference, "{location:?}");

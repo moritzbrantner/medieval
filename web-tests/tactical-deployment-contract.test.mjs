@@ -1,7 +1,7 @@
 // Source contracts for issue #94 (tactical deployment phase). The browser
 // journeys in e2e/tactical-deployment.spec.mjs and the Rust tests in
 // crates/medieval-core/tests/tactical_deployment.rs and
-// crates/medieval-renderer/tests/shared_deployment_controls.rs prove
+// crates/medieval-controls/tests/deployment.rs prove
 // behaviour; these checks keep the footprint rule (owner decision 2026-10-11,
 // option A) and the phase gate in Rust, keep the browser and desktop on the
 // shared Rust controls, and keep the contract documented.
@@ -10,14 +10,15 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 const read = (path) => readFile(new URL(`../${path}`, import.meta.url), "utf8");
-const [html, script, bindings, sharedControls, architecture, nativeBattle, nativeInput] = await Promise.all([
+const [html, script, bindings, sharedControls, architecture, nativeBattle, nativeInput, campaignHandoff] = await Promise.all([
   read("web/battle.html"),
   read("web/battle-sandbox.js"),
   read("web/battle-input-bindings.js"),
-  read("shared/tactical_controls.rs"),
+  read("crates/medieval-controls/src/lib.rs"),
   read("docs/BATTLE-ARCHITECTURE.md"),
   read("src-tauri/src/native_battle.rs"),
   read("src-tauri/src/native_battle/input.rs"),
+  read("crates/medieval-core/src/campaign_handoff.rs"),
 ]);
 
 test("the deployment phase and Start battle are documented as Rust-owned", () => {
@@ -76,8 +77,7 @@ test("JavaScript does not gate the simulation clock itself during deployment", (
 });
 
 test("deployment placement and Start battle are shared Rust tactical controls", () => {
-  // shared/tactical_controls.rs is compiled into both web-battle-wasm and
-  // src-tauri; deployment intents there are the same semantics on both surfaces.
+  // web-battle-wasm and src-tauri both drive the medieval-controls crate; deployment intents there are the same semantics on both surfaces.
   assert.match(sharedControls, /"deploySelected"\s*(?:\|[^=]*)?=>/, "shared controls accept deploySelected");
   assert.match(sharedControls, /"startBattle"\s*(?:\|[^=]*)?=>/, "shared controls accept startBattle");
   assert.match(sharedControls, /\.deploy_formation\(/, "deploySelected uses the core placement API");
@@ -88,8 +88,9 @@ test("desktop battles open in deployment and the native window has a minimal Sta
   // Scoped default: desktop shares the Rust semantics and gets a minimal
   // Start control; a full desktop deployment editor is a follow-up.
   const desktop = `${nativeBattle}\n${nativeInput}`;
-  const entries = nativeBattle.match(/\.into_deployment\(\)/g) ?? [];
-  assert.ok(entries.length >= 2, "both the desktop sandbox and the desktop campaign battle enter deployment");
+  assert.match(nativeBattle, /\.into_deployment\(\)/, "the desktop sandbox enters deployment");
+  assert.match(nativeBattle, /TacticalBattle::open_campaign_battle\(seed\)/, "the desktop campaign battle uses the core entry");
+  assert.match(campaignHandoff, /fn open_campaign_battle\([\s\S]{0,300}\.into_deployment\(\)/, "which enters deployment");
   assert.doesNotMatch(nativeBattle, /\.start\(\);/, "the desktop sandbox no longer starts at construction");
   assert.match(desktop, /"startBattle"|begin_battle\(/, "the native battle window can start the battle");
 });

@@ -23,7 +23,7 @@ test("new campaign flow offers both factions and delegates selection to Rust", (
 test("campaign victory is queried from Rust and only projected by the browser", () => {
   assert.match(html, /id="campaign-outcome"/);
   assert.match(script, /invoke\("campaign_winner"\)/);
-  assert.match(tauri, /session\.campaign\.winner\(\)/);
+  assert.match(tauri, /\.campaign\.winner\(\)/);
   assert.match(battle, /pub fn winner\(&self\) -> Option<String>/);
   assert.doesNotMatch(script, /provinces\.every\(/);
   assert.doesNotMatch(script, /armies\.some\([^)]*winner/i);
@@ -32,7 +32,8 @@ test("campaign victory is queried from Rust and only projected by the browser", 
 test("ending a player turn supplies an explicit deterministic seed to Rust AI", () => {
   assert.match(script, /const seed = campaign\.turn/);
   assert.match(script, /invoke\("end_player_turn", \{ seed \}\)/);
-  assert.match(tauri, /play_ai_turn\(&player_faction, seed\)/);
+  assert.match(tauri, /\.end_player_turn\(&session\.player_faction, seed\)/);
+  assert.match(battle, /fn end_player_turn\([\s\S]*next\.play_ai_turn\(player_faction, seed\)\?/);
   assert.doesNotMatch(script, /Math\.random/);
   assert.doesNotMatch(script, /invoke\("end_turn"/);
 });

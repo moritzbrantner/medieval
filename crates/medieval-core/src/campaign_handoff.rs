@@ -46,7 +46,16 @@ pub struct TacticalUnitSeed {
     pub soldiers: u64,
 }
 
+/// The field every campaign battle a player leads is fought on.
+const CAMPAIGN_BATTLEFIELD: FlatBattlefield = FlatBattlefield::new(120_000, 80_000);
+
 impl TacticalBattle {
+    /// Opens the battle a player leads for a pending campaign battle: on the
+    /// campaign battlefield, in deployment.
+    pub fn open_campaign_battle(seed: TacticalBattleSeed) -> Result<Self, TacticalError> {
+        Self::from_campaign_seed(CAMPAIGN_BATTLEFIELD, seed)?.into_deployment()
+    }
+
     /// Builds core-owned tactical composition and retains its campaign provenance.
     ///
     /// Counts are canonicalized by kind and split into `u16`-sized units without

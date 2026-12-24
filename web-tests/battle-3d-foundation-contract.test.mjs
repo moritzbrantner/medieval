@@ -2,15 +2,17 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
+import { readRustModule } from "./support/rust-source.mjs";
+
 const [camera, scene, terrain, coreTerrain, gpu, shader, browserBattle, controls, nativeInput, architecture] = await Promise.all([
   readFile(new URL("../crates/medieval-renderer/src/camera.rs", import.meta.url), "utf8"),
   readFile(new URL("../crates/medieval-renderer/src/scene.rs", import.meta.url), "utf8"),
   readFile(new URL("../crates/medieval-renderer/src/terrain.rs", import.meta.url), "utf8"),
   readFile(new URL("../crates/medieval-core/src/terrain.rs", import.meta.url), "utf8"),
-  readFile(new URL("../crates/medieval-renderer/src/gpu.rs", import.meta.url), "utf8"),
+  readRustModule("crates/medieval-renderer/src/gpu.rs"),
   readFile(new URL("../crates/medieval-renderer/src/battlefield.wgsl", import.meta.url), "utf8"),
-  readFile(new URL("../web-battle-wasm/src/lib.rs", import.meta.url), "utf8"),
-  readFile(new URL("../shared/tactical_controls.rs", import.meta.url), "utf8"),
+  readRustModule("web-battle-wasm/src/"),
+  readRustModule("crates/medieval-controls/src/"),
   readFile(new URL("../src-tauri/src/native_battle/input.rs", import.meta.url), "utf8"),
   readFile(new URL("../docs/BATTLE-ARCHITECTURE.md", import.meta.url), "utf8"),
 ]);

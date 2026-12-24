@@ -1,9 +1,17 @@
+//! What a player can do in a tactical battle, independent of the surface: the
+//! camera, the selection, control groups and the semantic requests that become
+//! core orders. The browser battle and the desktop battle window both drive
+//! this crate; they only translate physical input into its requests.
+
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt,
 };
 
-use medieval_core::{BattlePoint, BattleSide, Facing, FormationOrder, GroupMovementOrder, MovementMode, MovementOrder, TacticalBattle, TacticalBattleState};
+use medieval_core::{
+    BattlePoint, BattleSide, Facing, FormationOrder, GroupMovementOrder, MovementMode,
+    MovementOrder, TacticalBattle, TacticalBattleState,
+};
 use medieval_renderer::{Camera3d, RenderViewState};
 use serde::Deserialize;
 
@@ -39,23 +47,55 @@ pub struct TacticalControlRequest {
 #[derive(Clone, Debug, PartialEq)]
 enum TacticalControlIntent {
     FitCamera,
-    PanCamera { delta_x_mm: f32, delta_z_mm: f32 },
-    ZoomCamera { factor: f32 },
-    SelectUnits { unit_ids: Vec<String>, mode: SelectionMode },
+    PanCamera {
+        delta_x_mm: f32,
+        delta_z_mm: f32,
+    },
+    ZoomCamera {
+        factor: f32,
+    },
+    SelectUnits {
+        unit_ids: Vec<String>,
+        mode: SelectionMode,
+    },
     ClearSelection,
-    AssignControlGroup { group: u8 },
-    RecallControlGroup { group: u8, additive: bool },
-    SetOrderPreview { active: bool },
-    MoveSelected { destination: BattlePoint, queued: bool, mode: MovementMode },
+    AssignControlGroup {
+        group: u8,
+    },
+    RecallControlGroup {
+        group: u8,
+        additive: bool,
+    },
+    SetOrderPreview {
+        active: bool,
+    },
+    MoveSelected {
+        destination: BattlePoint,
+        queued: bool,
+        mode: MovementMode,
+    },
     ArmAttackMove,
-    EngageSelected { target_unit_id: String },
-    RotateSelected { facing: Facing },
-    TurnSelected { quarter_turns: i8 },
-    MoveAndFaceSelected { destination: BattlePoint, facing: Option<Facing> },
-    FrontageSelected { width_mm: u32 },
+    EngageSelected {
+        target_unit_id: String,
+    },
+    RotateSelected {
+        facing: Facing,
+    },
+    TurnSelected {
+        quarter_turns: i8,
+    },
+    MoveAndFaceSelected {
+        destination: BattlePoint,
+        facing: Option<Facing>,
+    },
+    FrontageSelected {
+        width_mm: u32,
+    },
     StopSelected,
     Withdraw,
-    DeploySelected { position: BattlePoint },
+    DeploySelected {
+        position: BattlePoint,
+    },
     StartBattle,
 }
 
@@ -105,7 +145,11 @@ impl TacticalControlRequest {
             "armAttackMove" => Ok(TacticalControlIntent::ArmAttackMove),
             "moveSelected" | "attackMoveSelected" => Ok(TacticalControlIntent::MoveSelected {
                 queued: self.queued.unwrap_or(false),
-                mode: if kind == "attackMoveSelected" { MovementMode::AttackMove } else { MovementMode::March },
+                mode: if kind == "attackMoveSelected" {
+                    MovementMode::AttackMove
+                } else {
+                    MovementMode::March
+                },
                 destination: BattlePoint::new(
                     required(self.x_mm, &kind, "xMm")?,
                     required(self.y_mm, &kind, "yMm")?,
@@ -156,7 +200,10 @@ pub enum TacticalControlError {
     UncontrollableUnit(String),
     NoUnitsSelected,
     RuleRejected(String),
-    MissingArgument { intent: String, argument: &'static str },
+    MissingArgument {
+        intent: String,
+        argument: &'static str,
+    },
     UnknownIntent(String),
 }
 
@@ -172,7 +219,10 @@ impl fmt::Display for TacticalControlError {
             }
             Self::UnknownUnit(unit_id) => write!(formatter, "unknown tactical unit {unit_id}"),
             Self::UncontrollableUnit(unit_id) => {
-                write!(formatter, "tactical unit {unit_id} is not controllable by this player")
+                write!(
+                    formatter,
+                    "tactical unit {unit_id} is not controllable by this player"
+                )
             }
             Self::NoUnitsSelected => write!(formatter, "no tactical units are selected"),
             Self::RuleRejected(error) => {
@@ -263,29 +313,49 @@ impl TacticalControls {
             }
             // During deployment a plain move places the selection instead, so
             // every surface's ordinary right click repositions formations.
-            TacticalControlIntent::MoveSelected { destination, queued: false, mode: MovementMode::March }
-                if battle.state() == TacticalBattleState::Deployment =>
-            {
+            TacticalControlIntent::MoveSelected {
+                destination,
+                queued: false,
+                mode: MovementMode::March,
+            } if battle.state() == TacticalBattleState::Deployment => {
                 self.deploy_selected(battle, destination)
             }
-            TacticalControlIntent::MoveSelected { destination, queued, mode } => {
-                self.move_selected(battle, destination, queued, mode)
+            TacticalControlIntent::MoveSelected {
+                destination,
+                queued,
+                mode,
+            } => self.move_selected(battle, destination, queued, mode),
+            TacticalControlIntent::DeploySelected { position } => {
+                self.deploy_selected(battle, position)
             }
-            TacticalControlIntent::DeploySelected { position } => self.deploy_selected(battle, position),
             TacticalControlIntent::StartBattle => battle
                 .begin_battle()
                 .map_err(|error| TacticalControlError::RuleRejected(error.to_string())),
             TacticalControlIntent::EngageSelected { target_unit_id } => {
                 self.engage_selected(battle, &target_unit_id)
             }
-            TacticalControlIntent::RotateSelected { facing } => self.formation_selected(
-                battle, |unit_id| FormationOrder::Rotate { unit_id, facing }),
-            TacticalControlIntent::TurnSelected { quarter_turns } => self.formation_selected(
-                battle, |unit_id| FormationOrder::Turn { unit_id, quarter_turns }),
-            TacticalControlIntent::FrontageSelected { width_mm } => self.formation_selected(
-                battle, |unit_id| FormationOrder::Frontage { unit_id, width_mm }),
-            TacticalControlIntent::MoveAndFaceSelected { destination, facing } => self.formation_selected(
-                battle, |unit_id| FormationOrder::MoveAndFace { unit_id, destination, facing }),
+            TacticalControlIntent::RotateSelected { facing } => self
+                .formation_selected(battle, |unit_id| FormationOrder::Rotate { unit_id, facing }),
+            TacticalControlIntent::TurnSelected { quarter_turns } => {
+                self.formation_selected(battle, |unit_id| FormationOrder::Turn {
+                    unit_id,
+                    quarter_turns,
+                })
+            }
+            TacticalControlIntent::FrontageSelected { width_mm } => {
+                self.formation_selected(battle, |unit_id| FormationOrder::Frontage {
+                    unit_id,
+                    width_mm,
+                })
+            }
+            TacticalControlIntent::MoveAndFaceSelected {
+                destination,
+                facing,
+            } => self.formation_selected(battle, |unit_id| FormationOrder::MoveAndFace {
+                unit_id,
+                destination,
+                facing,
+            }),
             TacticalControlIntent::StopSelected => self.stop_selected(battle),
             TacticalControlIntent::Withdraw => {
                 battle
@@ -360,7 +430,8 @@ impl TacticalControls {
 
     fn assign_control_group(&mut self, group: u8) -> Result<(), TacticalControlError> {
         Self::validate_control_group(group)?;
-        self.control_groups.insert(group, self.selected_units.clone());
+        self.control_groups
+            .insert(group, self.selected_units.clone());
         Ok(())
     }
 
@@ -399,8 +470,14 @@ impl TacticalControls {
     ) -> Result<(), TacticalControlError> {
         self.sync_with_battle(battle);
         self.ensure_selection()?;
-        let orders = self.selected_units.iter().cloned().map(command).collect::<Vec<_>>();
-        battle.issue_formation_orders(&orders)
+        let orders = self
+            .selected_units
+            .iter()
+            .cloned()
+            .map(command)
+            .collect::<Vec<_>>();
+        battle
+            .issue_formation_orders(&orders)
             .map_err(|error| TacticalControlError::RuleRejected(error.to_string()))?;
         self.order_preview = false;
         Ok(())
@@ -417,9 +494,13 @@ impl TacticalControls {
     ) -> Result<(), TacticalControlError> {
         self.sync_with_battle(battle);
         self.ensure_selection()?;
-        let rejected = |error: medieval_core::TacticalError| TacticalControlError::RuleRejected(error.to_string());
+        let rejected = |error: medieval_core::TacticalError| {
+            TacticalControlError::RuleRejected(error.to_string())
+        };
         if let [unit_id] = self.selected_units.iter().collect::<Vec<_>>()[..] {
-            battle.deploy_formation(unit_id, position).map_err(rejected)?;
+            battle
+                .deploy_formation(unit_id, position)
+                .map_err(rejected)?;
         } else {
             let anchors = self
                 .selected_units
@@ -431,12 +512,24 @@ impl TacticalControls {
                         .find(|unit| unit.id() == unit_id)
                         .expect("selected units are synchronized before deployment")
                         .position();
-                    (unit_id.as_str(), i64::from(anchor.x_mm), i64::from(anchor.y_mm))
+                    (
+                        unit_id.as_str(),
+                        i64::from(anchor.x_mm),
+                        i64::from(anchor.y_mm),
+                    )
                 })
                 .collect::<Vec<_>>();
             let count = i64::try_from(anchors.len()).expect("a selection fits in i64");
-            let centre_x = anchors.iter().map(|(_, x, _)| x).sum::<i64>().div_euclid(count);
-            let centre_y = anchors.iter().map(|(_, _, y)| y).sum::<i64>().div_euclid(count);
+            let centre_x = anchors
+                .iter()
+                .map(|(_, x, _)| x)
+                .sum::<i64>()
+                .div_euclid(count);
+            let centre_y = anchors
+                .iter()
+                .map(|(_, _, y)| y)
+                .sum::<i64>()
+                .div_euclid(count);
             // An anchor that would fall off the field is clamped to its edge,
             // where its footprint is necessarily outside the zone: the core
             // then rejects the placement as it would any other.
@@ -469,10 +562,14 @@ impl TacticalControls {
     ) -> Result<(), TacticalControlError> {
         self.sync_with_battle(battle);
         self.ensure_selection()?;
-        battle.issue_group_movement(GroupMovementOrder {
-            unit_ids: self.selected_units.iter().cloned().collect(),
-            destination, mode, queued,
-        }).map_err(|error| TacticalControlError::RuleRejected(error.to_string()))?;
+        battle
+            .issue_group_movement(GroupMovementOrder {
+                unit_ids: self.selected_units.iter().cloned().collect(),
+                destination,
+                mode,
+                queued,
+            })
+            .map_err(|error| TacticalControlError::RuleRejected(error.to_string()))?;
         self.attack_move_armed = false;
         self.order_preview = false;
         Ok(())
@@ -518,6 +615,10 @@ impl TacticalControls {
         Ok(())
     }
 
+    /// Drops units that can no longer receive orders from the selection and the
+    /// control groups. Only ticks take a unit out of the player's hands on
+    /// their own, so a surface calls this after every advance and before it
+    /// projects the view.
     pub fn sync_with_battle(&mut self, battle: &TacticalBattle) {
         let player_side = self.player_side;
         self.selected_units
@@ -532,7 +633,45 @@ impl TacticalControls {
     }
 
     #[must_use]
-    pub const fn attack_move_armed(&self) -> bool { self.attack_move_armed }
+    pub const fn attack_move_armed(&self) -> bool {
+        self.attack_move_armed
+    }
+
+    /// Non-empty control groups in ascending group order.
+    #[must_use]
+    pub fn control_groups(&self) -> Vec<(u8, Vec<String>)> {
+        self.control_groups
+            .iter()
+            .filter(|(_, unit_ids)| !unit_ids.is_empty())
+            .map(|(group, unit_ids)| (*group, unit_ids.iter().cloned().collect()))
+            .collect()
+    }
+
+    /// The order a click on open ground gives the selection: an armed attack
+    /// move first, Shift to move and face, otherwise a plain move. Control
+    /// queues the move as a waypoint.
+    #[must_use]
+    pub fn ground_order(
+        &self,
+        destination: BattlePoint,
+        shift: bool,
+        control: bool,
+    ) -> TacticalControlRequest {
+        TacticalControlRequest {
+            kind: if self.attack_move_armed {
+                "attackMoveSelected"
+            } else if shift && !control {
+                "moveAndFaceSelected"
+            } else {
+                "moveSelected"
+            }
+            .to_owned(),
+            queued: Some(control),
+            x_mm: Some(destination.x_mm),
+            y_mm: Some(destination.y_mm),
+            ..TacticalControlRequest::default()
+        }
+    }
 
     #[must_use]
     pub fn render_view(&self, battle: &TacticalBattle) -> RenderViewState {
@@ -595,9 +734,7 @@ impl TacticalControls {
 
     fn is_controllable(battle: &TacticalBattle, player_side: BattleSide, unit_id: &str) -> bool {
         battle.units().iter().any(|unit| {
-            unit.id() == unit_id
-                && unit.side() == player_side
-                && unit.can_receive_orders()
+            unit.id() == unit_id && unit.side() == player_side && unit.can_receive_orders()
         })
     }
 }
@@ -634,33 +771,67 @@ mod tests {
     fn formation_requests_are_atomic_across_the_selected_units() {
         let mut battle = sample_battle();
         let mut controls = TacticalControls::new(&battle, BattleSide::Attacker);
-        controls.apply_request(&mut battle, TacticalControlRequest {
-            kind: "selectReplace".into(),
-            unit_ids: Some(vec!["attacker-a".into(), "attacker-b".into()]),
-            ..TacticalControlRequest::default()
-        }).unwrap();
-        controls.apply_request(&mut battle, TacticalControlRequest {
-            kind: "turnSelected".into(), quarter_turns: Some(-1),
-            ..TacticalControlRequest::default()
-        }).unwrap();
-        for unit in battle.units().iter().filter(|unit| unit.side() == BattleSide::Attacker) {
-            assert_eq!(unit.facing().unwrap().direction(), [0,-1]);
+        controls
+            .apply_request(
+                &mut battle,
+                TacticalControlRequest {
+                    kind: "selectReplace".into(),
+                    unit_ids: Some(vec!["attacker-a".into(), "attacker-b".into()]),
+                    ..TacticalControlRequest::default()
+                },
+            )
+            .unwrap();
+        controls
+            .apply_request(
+                &mut battle,
+                TacticalControlRequest {
+                    kind: "turnSelected".into(),
+                    quarter_turns: Some(-1),
+                    ..TacticalControlRequest::default()
+                },
+            )
+            .unwrap();
+        for unit in battle
+            .units()
+            .iter()
+            .filter(|unit| unit.side() == BattleSide::Attacker)
+        {
+            assert_eq!(unit.facing().unwrap().direction(), [0, -1]);
         }
         // 45 metres fits the second unit but crosses the first unit's field edge.
         let before = battle.clone();
         let controls_before = controls.clone();
-        assert!(controls.apply_request(&mut battle, TacticalControlRequest {
-            kind: "frontageSelected".into(), width_mm: Some(45_000),
-            ..TacticalControlRequest::default()
-        }).is_err());
+        assert!(
+            controls
+                .apply_request(
+                    &mut battle,
+                    TacticalControlRequest {
+                        kind: "frontageSelected".into(),
+                        width_mm: Some(45_000),
+                        ..TacticalControlRequest::default()
+                    }
+                )
+                .is_err()
+        );
         assert_eq!(battle, before);
         assert_eq!(controls, controls_before);
-        controls.apply_request(&mut battle, TacticalControlRequest {
-            kind: "frontageSelected".into(), width_mm: Some(10_000),
-            ..TacticalControlRequest::default()
-        }).unwrap();
-        assert!(battle.units().iter().filter(|unit|unit.side()==BattleSide::Attacker)
-            .all(|unit|unit.formation()==Formation::Line {files:10}));
+        controls
+            .apply_request(
+                &mut battle,
+                TacticalControlRequest {
+                    kind: "frontageSelected".into(),
+                    width_mm: Some(10_000),
+                    ..TacticalControlRequest::default()
+                },
+            )
+            .unwrap();
+        assert!(
+            battle
+                .units()
+                .iter()
+                .filter(|unit| unit.side() == BattleSide::Attacker)
+                .all(|unit| unit.formation() == Formation::Line { files: 10 })
+        );
     }
 
     #[test]
@@ -775,7 +946,14 @@ mod tests {
                     .find(|unit| unit.id() == unit_id)
                     .unwrap()
                     .destination(),
-                Some(BattlePoint::new(if unit_id == "attacker-a" {55_000} else {65_000},60_000))
+                Some(BattlePoint::new(
+                    if unit_id == "attacker-a" {
+                        55_000
+                    } else {
+                        65_000
+                    },
+                    60_000
+                ))
             );
         }
         let before = battle.clone();
@@ -848,7 +1026,9 @@ mod tests {
                 },
             )
             .unwrap();
-        battle.issue_engagement_order("defender", "routing").unwrap();
+        battle
+            .issue_engagement_order("defender", "routing")
+            .unwrap();
         battle.advance_ticks(6 * TACTICAL_TICKS_PER_SECOND);
         assert!(
             battle
@@ -859,7 +1039,11 @@ mod tests {
                 .is_routed()
         );
         controls.sync_with_battle(&battle);
-        assert_eq!(controls.selected_unit_ids().collect::<Vec<_>>(), vec!["formed"]);
+        assert_eq!(
+            controls.selected_unit_ids().collect::<Vec<_>>(),
+            vec!["formed"]
+        );
+        assert_eq!(controls.control_groups(), [(1, vec!["formed".to_owned()])]);
         controls.clear_selection();
         controls
             .apply_request(
@@ -871,7 +1055,47 @@ mod tests {
                 },
             )
             .unwrap();
-        assert_eq!(controls.selected_unit_ids().collect::<Vec<_>>(), vec!["formed"]);
+        assert_eq!(
+            controls.selected_unit_ids().collect::<Vec<_>>(),
+            vec!["formed"]
+        );
+    }
+
+    #[test]
+    fn ground_orders_follow_the_armed_attack_move_and_the_modifiers() {
+        let mut battle = sample_battle();
+        let mut controls = TacticalControls::new(&battle, BattleSide::Attacker);
+        let point = BattlePoint::new(40_000, 30_000);
+        for (shift, control, kind) in [
+            (false, false, "moveSelected"),
+            (true, false, "moveAndFaceSelected"),
+            (false, true, "moveSelected"),
+            (true, true, "moveSelected"),
+        ] {
+            let request = controls.ground_order(point, shift, control);
+            assert_eq!(
+                (request.kind.as_str(), request.queued),
+                (kind, Some(control))
+            );
+            assert_eq!((request.x_mm, request.y_mm), (Some(40_000), Some(30_000)));
+        }
+        for request in [
+            TacticalControlRequest {
+                kind: "selectReplace".to_owned(),
+                unit_ids: Some(vec!["attacker-a".to_owned()]),
+                ..TacticalControlRequest::default()
+            },
+            TacticalControlRequest {
+                kind: "armAttackMove".to_owned(),
+                ..TacticalControlRequest::default()
+            },
+        ] {
+            controls.apply_request(&mut battle, request).unwrap();
+        }
+        assert_eq!(
+            controls.ground_order(point, true, false).kind,
+            "attackMoveSelected"
+        );
     }
 
     #[test]

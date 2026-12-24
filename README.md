@@ -10,6 +10,7 @@ The current product and acceptance target is desktop plus WebGPU browser dogfood
 
 - `crates/medieval-core` — authoritative deterministic campaign and battle rules/state transitions in Rust.
 - `crates/medieval-renderer` — renderer-owned world-space battle snapshots, 3D scene preparation, and `wgpu` GPU rendering.
+- `crates/medieval-controls` — the player's camera, selection and semantic battle orders, shared by desktop and browser.
 - `src-tauri` — desktop platform adapter and native tactical surface/input integration.
 - `web-battle-wasm` — WebGPU/WASM tactical surface adapter using the same Rust core and renderer.
 - `web` — campaign/menu/browser presentation and physical-input adaptation; it does not own game rules.

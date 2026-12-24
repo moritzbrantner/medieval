@@ -8,6 +8,7 @@ license = "MIT OR Apache-2.0"
 crate-type = ["cdylib"]
 
 [dependencies]
+medieval-controls = { path = "../crates/medieval-controls" }
 medieval-core = { path = "../crates/medieval-core" }
 medieval-renderer = { path = "../crates/medieval-renderer" }
 serde = { version = "=1.0.230", features = ["derive"] }

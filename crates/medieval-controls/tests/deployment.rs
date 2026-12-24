@@ -1,23 +1,17 @@
 //! Acceptance for issue #94: deployment through the shared Rust tactical
-//! controls. `shared/tactical_controls.rs` is compiled verbatim into both the
-//! browser battle (`web-battle-wasm`) and the desktop battle window
-//! (`src-tauri`), so exercising it here is exercising the semantics both
-//! surfaces share. It is included the same way those crates include it.
+//! controls. The browser battle (`web-battle-wasm`) and the desktop battle
+//! window (`src-tauri`) both drive this crate, so exercising it here is
+//! exercising the semantics both surfaces share.
 //!
 //! Seams named here: the request kinds `deploySelected` (`xMm`, `yMm`) and
 //! `startBattle`, mapped onto the core `deploy_formation` and `begin_battle`
 //! deployment APIs (see `medieval-core/tests/tactical_deployment.rs`).
 
-#[allow(dead_code, unused_imports)]
-mod shared {
-    include!("../../../shared/tactical_controls.rs");
-}
-
+use medieval_controls::{TacticalControlError, TacticalControlRequest, TacticalControls};
 use medieval_core::{
     BattlePoint, BattleSide, BattlefieldLocation, DeploymentZone, Facing, FlatBattlefield,
     Formation, TacticalBattle, TacticalBattleState, TacticalFinishReason, TacticalUnit,
 };
-use shared::{TacticalControlError, TacticalControlRequest, TacticalControls};
 
 fn unit(id: &str, side: BattleSide, x_mm: u32, y_mm: u32) -> TacticalUnit {
     TacticalUnit::new(
