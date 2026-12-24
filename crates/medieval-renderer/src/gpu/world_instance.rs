@@ -7,6 +7,12 @@ use medieval_core::{
     TacticalTerrainCell,
 };
 
+use super::material::{
+    ATTACKER_OBJECTIVE_MATERIAL, ATTACKER_ZONE_MATERIAL, BANNER_MATERIAL_BASE,
+    DEFENDER_OBJECTIVE_MATERIAL, DEFENDER_ZONE_MATERIAL, FORD_MATERIAL, LANDSCAPE_MATERIAL,
+    NEUTRAL_OBJECTIVE_MATERIAL, ROAD_MATERIAL, SHADOW_MATERIAL, TIMBER_MATERIAL, TOWER_MATERIAL,
+    WATER_MATERIAL, WOOD_MATERIAL,
+};
 use crate::{
     RenderSiegeArea, RenderSiegeCapture, RenderSiegeEngine, RenderSiegeTower, RenderUnitInstance,
     terrain::{
@@ -27,12 +33,6 @@ const ROAD_SURFACE_HEIGHT_MM: f32 = 24.0;
 pub(super) const FORD_MARKER_HALF_WIDTH_MM: f32 = 90.0;
 const FORD_MARKER_HEIGHT_MM: f32 = 1_500.0;
 pub(super) const FORD_MARKER_INSET_MM: f32 = 350.0;
-/// World material IDs; must match the branches in `fs_main`.
-const WATER_MATERIAL: f32 = 6.0;
-const FORD_MATERIAL: f32 = 7.0;
-pub(super) const WOOD_MATERIAL: f32 = 17.0;
-pub(super) const ROAD_MATERIAL: f32 = 19.0;
-pub(super) const RAIN_MATERIAL: f32 = 20.0;
 pub(crate) const SIEGE_WALL_HEIGHT_MM: f32 = 3_600.0;
 pub(super) const SIEGE_GATE_OPEN_HEIGHT_MM: f32 = 220.0;
 pub(crate) const SIEGE_TOWER_HEIGHT_MM: f32 = 5_000.0;
@@ -50,9 +50,6 @@ const BANNER_POLE_HALF_WIDTH_MM: f32 = 45.0;
 const BANNER_FLAG_HALF_LENGTH_MM: f32 = 650.0;
 const BANNER_FLAG_HALF_HEIGHT_MM: f32 = 450.0;
 const BANNER_FLAG_HALF_THICKNESS_MM: f32 = 20.0;
-/// World material IDs from here up are banner flags; the offset is the
-/// heraldry code. Must match `BANNER_MATERIAL_BASE` in the shader.
-pub(super) const BANNER_MATERIAL_BASE: f32 = 32.0;
 
 #[repr(C)]
 #[derive(Copy, Clone, Debug, PartialEq, Pod, Zeroable)]
@@ -87,8 +84,8 @@ impl GpuWorldInstance {
                 terrain_y + half_height,
                 (z0 as f32 + z1 as f32) / 2.0,
                 match zone.side {
-                    BattleSide::Attacker => 3.0,
-                    BattleSide::Defender => 4.0,
+                    BattleSide::Attacker => ATTACKER_ZONE_MATERIAL,
+                    BattleSide::Defender => DEFENDER_ZONE_MATERIAL,
                 },
             ],
             half_extent_routed: [
@@ -109,7 +106,7 @@ impl GpuWorldInstance {
                 battlefield.width_mm as f32 / 2.0,
                 -300.0,
                 battlefield.depth_mm as f32 / 2.0,
-                16.0,
+                LANDSCAPE_MATERIAL,
             ],
             half_extent_routed: [
                 battlefield.width_mm as f32 * 0.62,
@@ -153,7 +150,7 @@ impl GpuWorldInstance {
         };
         [
             Self {
-                center_material: [x, ground + BANNER_POLE_HEIGHT_MM / 2.0, z, 17.0],
+                center_material: [x, ground + BANNER_POLE_HEIGHT_MM / 2.0, z, WOOD_MATERIAL],
                 half_extent_routed: [
                     BANNER_POLE_HALF_WIDTH_MM,
                     BANNER_POLE_HEIGHT_MM / 2.0,
@@ -181,7 +178,7 @@ impl GpuWorldInstance {
                 center[0] + 230.0,
                 center[1] - SOLDIER_CENTER_Y_MM + 32.0,
                 center[2] + 260.0,
-                18.0,
+                SHADOW_MATERIAL,
             ],
             half_extent_routed: [330.0, 15.0, 250.0, 0.0],
             visual: [0.0; 4],
@@ -430,7 +427,7 @@ impl GpuWorldInstance {
                 tower.center.x_mm as f32,
                 terrain_y + half_height,
                 tower.center.y_mm as f32,
-                11.0,
+                TOWER_MATERIAL,
             ],
             half_extent_routed: [
                 tower.radius_mm as f32,
@@ -454,9 +451,9 @@ impl GpuWorldInstance {
         let half_width = (capture.radius_mm as f32 * 0.16).clamp(240.0, 900.0);
         let side = capture.captured_by.or(capture.capturing_side);
         let material = match side {
-            None => 12.0,
-            Some(BattleSide::Attacker) => 13.0,
-            Some(BattleSide::Defender) => 14.0,
+            None => NEUTRAL_OBJECTIVE_MATERIAL,
+            Some(BattleSide::Attacker) => ATTACKER_OBJECTIVE_MATERIAL,
+            Some(BattleSide::Defender) => DEFENDER_OBJECTIVE_MATERIAL,
         };
         Self {
             center_material: [
@@ -488,7 +485,7 @@ impl GpuWorldInstance {
         };
         let body_half_height = SIEGE_ENGINE_BODY_HEIGHT_MM / 2.0;
         let mut parts = vec![Self {
-            center_material: [x, terrain_y + body_half_height, z, 10.0],
+            center_material: [x, terrain_y + body_half_height, z, TIMBER_MATERIAL],
             half_extent_routed: [half_length, body_half_height, half_width, 0.0],
             visual: [0.0; 4],
         }];
@@ -506,7 +503,7 @@ impl GpuWorldInstance {
                     x,
                     terrain_y + SIEGE_ENGINE_BODY_HEIGHT_MM + arm_height / 2.0,
                     z,
-                    11.0,
+                    TOWER_MATERIAL,
                 ],
                 half_extent_routed: [160.0, arm_height / 2.0, 160.0, 0.0],
                 visual: [0.0; 4],

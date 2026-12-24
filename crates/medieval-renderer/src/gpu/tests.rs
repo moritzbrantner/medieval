@@ -1,4 +1,4 @@
-use super::{world_instance::*, *};
+use super::{material::*, world_instance::*, *};
 use crate::{
     RenderViewState,
     soldier_motion::*,
@@ -271,7 +271,7 @@ fn facing_markers_project_core_direction() {
         let markers: Vec<_> = batch
             .world
             .iter()
-            .filter(|marker| marker.center_material[3] == 15.0)
+            .filter(|marker| marker.center_material[3] == FACING_MATERIAL)
             .collect();
         assert_eq!(markers.len(), 3);
         for (marker, distance) in markers.iter().zip([1_800.0, 2_400.0, 3_000.0]) {
@@ -450,7 +450,7 @@ fn gpu_batch_contains_terrain_cells_river_and_individual_soldiers() {
         test_instances(&snapshot, &test_heraldry())
             .world
             .iter()
-            .filter(|instance| instance.center_material[3] == 18.0)
+            .filter(|instance| instance.center_material[3] == SHADOW_MATERIAL)
             .count(),
         80
     );
@@ -501,7 +501,7 @@ fn siege_batch_adds_core_projected_walls_gate_towers_and_capture_marker() {
                 wall,
                 battlefield,
                 SIEGE_WALL_HEIGHT_MM,
-                8.0,
+                WALL_MATERIAL,
             )
             .len()
         })
@@ -511,7 +511,7 @@ fn siege_batch_adds_core_projected_walls_gate_towers_and_capture_marker() {
         siege.gate,
         battlefield,
         SIEGE_WALL_HEIGHT_MM,
-        9.0,
+        CLOSED_GATE_MATERIAL,
     )
     .len();
     let instances = test_instances(&snapshot, &test_heraldry());
@@ -525,7 +525,7 @@ fn siege_batch_adds_core_projected_walls_gate_towers_and_capture_marker() {
         instances
             .world
             .iter()
-            .filter(|instance| instance.center_material[3] == 8.0)
+            .filter(|instance| instance.center_material[3] == WALL_MATERIAL)
             .count(),
         expected_wall_count
     );
@@ -533,15 +533,16 @@ fn siege_batch_adds_core_projected_walls_gate_towers_and_capture_marker() {
         instances
             .world
             .iter()
-            .filter(|instance| instance.center_material[3] == 9.0)
+            .filter(|instance| instance.center_material[3] == CLOSED_GATE_MATERIAL)
             .count(),
         expected_gate_count
     );
-    for instance in instances
-        .world
-        .iter()
-        .filter(|instance| matches!(instance.center_material[3], 8.0 | 9.0))
-    {
+    for instance in instances.world.iter().filter(|instance| {
+        matches!(
+            instance.center_material[3],
+            WALL_MATERIAL | CLOSED_GATE_MATERIAL
+        )
+    }) {
         let center = BattlePoint::new(
             instance.center_material[0] as u32,
             instance.center_material[2] as u32,
@@ -555,7 +556,7 @@ fn siege_batch_adds_core_projected_walls_gate_towers_and_capture_marker() {
         instances
             .world
             .iter()
-            .filter(|instance| instance.center_material[3] == 11.0)
+            .filter(|instance| instance.center_material[3] == TOWER_MATERIAL)
             .count(),
         4
     );
@@ -563,7 +564,7 @@ fn siege_batch_adds_core_projected_walls_gate_towers_and_capture_marker() {
         instances
             .world
             .iter()
-            .filter(|instance| instance.center_material[3] == 12.0)
+            .filter(|instance| instance.center_material[3] == NEUTRAL_OBJECTIVE_MATERIAL)
             .count(),
         1
     );
@@ -574,7 +575,7 @@ fn siege_batch_adds_core_projected_walls_gate_towers_and_capture_marker() {
         test_instances(&open, &test_heraldry())
             .world
             .iter()
-            .filter(|instance| instance.center_material[3] == 10.0)
+            .filter(|instance| instance.center_material[3] == TIMBER_MATERIAL)
             .count(),
         expected_gate_count
     );
@@ -591,8 +592,8 @@ fn deployment_boundaries_are_projected_from_core_zones() {
         GpuWorldInstance::deployment_boundary_segment(terrain, zones[1], battlefield, 0).unwrap();
     assert_eq!(attacker.center_material[0], zones[0].max_x_mm as f32);
     assert_eq!(defender.center_material[0], zones[1].min_x_mm as f32);
-    assert_eq!(attacker.center_material[3], 3.0);
-    assert_eq!(defender.center_material[3], 4.0);
+    assert_eq!(attacker.center_material[3], ATTACKER_ZONE_MATERIAL);
+    assert_eq!(defender.center_material[3], DEFENDER_ZONE_MATERIAL);
 }
 
 #[test]
@@ -621,15 +622,18 @@ fn forest_instances_are_projected_from_core_cells() {
         instances
             .world
             .iter()
-            .filter(|instance| instance.center_material[3] == 5.0)
+            .filter(|instance| instance.center_material[3] == FOLIAGE_MATERIAL)
             .count(),
         trees
             .iter()
-            .filter(|part| part.center_material[3] == 5.0)
+            .filter(|part| part.center_material[3] == FOLIAGE_MATERIAL)
             .count()
     );
     for part in trees {
-        assert!(matches!(part.center_material[3], 5.0 | 17.0));
+        assert!(matches!(
+            part.center_material[3],
+            FOLIAGE_MATERIAL | WOOD_MATERIAL
+        ));
         let in_forest = snapshot.forest_cells.iter().any(|cell| {
             let (x0, x1, z0, z1) =
                 terrain_cell_bounds_mm(battlefield, cell.cell_x, cell.cell_z).unwrap();
@@ -668,13 +672,13 @@ fn river_instances_distinguish_blocked_water_from_crossings() {
         GpuWorldInstance::river_cell(snapshot.terrain, blocked, battlefield, false)
             .unwrap()
             .center_material[3],
-        6.0
+        WATER_MATERIAL
     );
     assert_eq!(
         GpuWorldInstance::river_cell(snapshot.terrain, crossing, battlefield, true)
             .unwrap()
             .center_material[3],
-        7.0
+        FORD_MATERIAL
     );
 }
 

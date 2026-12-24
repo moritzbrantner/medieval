@@ -8,6 +8,7 @@ use medieval_core::{FlatBattlefield, TacticalTerrain};
 use wgpu::util::DeviceExt;
 
 mod character;
+pub(crate) mod material;
 mod pipelines;
 mod scene;
 mod terrain_batch;
@@ -126,6 +127,14 @@ pub struct GpuBattleRenderer {
 }
 
 impl GpuBattleRenderer {
+    /// Behind everything the battle draws; every surface clears to it.
+    pub const CLEAR_COLOR: wgpu::Color = wgpu::Color {
+        r: 0.055,
+        g: 0.047,
+        b: 0.035,
+        a: 1.0,
+    };
+
     #[must_use]
     pub fn new(device: &wgpu::Device, target_format: wgpu::TextureFormat) -> Self {
         let assets = CharacterAssetPack::load()

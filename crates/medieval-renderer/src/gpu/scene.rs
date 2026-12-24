@@ -4,9 +4,10 @@ use medieval_core::UnitKind;
 
 use super::{
     character::{CAVALRY_ARCHETYPE, GpuCharacterInstance},
-    world_instance::{
-        GpuWorldInstance, RAIN_MATERIAL, SIEGE_GATE_OPEN_HEIGHT_MM, SIEGE_WALL_HEIGHT_MM,
+    material::{
+        CLOSED_GATE_MATERIAL, FACING_MATERIAL, RAIN_MATERIAL, TIMBER_MATERIAL, WALL_MATERIAL,
     },
+    world_instance::{GpuWorldInstance, SIEGE_GATE_OPEN_HEIGHT_MM, SIEGE_WALL_HEIGHT_MM},
 };
 use crate::{
     BattleRenderSnapshot, VegetationLayer, VegetationStats,
@@ -123,7 +124,7 @@ pub(super) fn gpu_instances(
                 wall,
                 snapshot.battlefield,
                 SIEGE_WALL_HEIGHT_MM,
-                8.0,
+                WALL_MATERIAL,
             ));
         }
         world.extend(GpuWorldInstance::siege_area_segments(
@@ -135,7 +136,11 @@ pub(super) fn gpu_instances(
             } else {
                 SIEGE_WALL_HEIGHT_MM
             },
-            if siege.gate_traversable { 10.0 } else { 9.0 },
+            if siege.gate_traversable {
+                TIMBER_MATERIAL
+            } else {
+                CLOSED_GATE_MATERIAL
+            },
         ));
         world.extend(siege.towers.into_iter().map(|tower| {
             GpuWorldInstance::siege_tower(snapshot.terrain, tower, snapshot.battlefield)
@@ -183,7 +188,7 @@ pub(super) fn gpu_instances(
                         anchor[0] + direction[0] * distance,
                         unit.terrain_elevation_mm + 120.0,
                         anchor[2] + direction[1] * distance,
-                        15.0,
+                        FACING_MATERIAL,
                     ],
                     half_extent_routed: [radius, 80.0, radius, 0.0],
                     visual: [0.0; 4],
