@@ -6,7 +6,8 @@ A campaign and battle strategy game with a deterministic Rust simulation, for de
 
 - `crates/medieval-core` is the authority for campaign and battle rules. It knows no platform and no user interface.
 - `crates/medieval-renderer` prepares and draws battles. Desktop and browser use the same renderer; do not write a second one.
-- `src-tauri`, `web-wasm` and `web-battle-wasm` are platform adapters. `web/` is menus, campaign presentation and input. None of them decides a rule.
+- `crates/medieval-controls` turns player requests into camera, selection and core orders. Both battle surfaces drive it; a control that works on one surface belongs here.
+- `src-tauri`, `web-wasm` and `web-battle-wasm` are platform adapters. `web/` is menus, campaign presentation and input. None of them decides a rule. A transition both platforms need (ending the player's turn, advancing a battle against the opponent, opening a campaign battle) is one core method, not the same steps in each adapter.
 - `docs/BATTLE-ARCHITECTURE.md` is binding for the 3D battle. `docs/PROVINCE-DEFINITIONS.md` covers the validated campaign content; province IDs stay stable when names change.
 - Desktop and WebGPU browser are the targets. Mobile is deferred.
 - This is an original work. Use no code, names or assets of the Total War games.

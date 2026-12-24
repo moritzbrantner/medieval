@@ -56,10 +56,10 @@ fn lock_session<'a>(
 }
 
 fn ensure_campaign_running(session: &GameSession) -> Result<(), String> {
-    if let Some(winner) = session.campaign.winner() {
-        return Err(format!("campaign is over; {winner} has already won"));
-    }
-    Ok(())
+    session
+        .campaign
+        .ensure_undecided()
+        .map_err(|error| error.to_string())
 }
 
 fn campaign_save_path(app: &AppHandle) -> Result<PathBuf, String> {
@@ -534,26 +534,10 @@ fn end_player_turn(
     seed: u64,
 ) -> Result<CampaignState, String> {
     let mut session = lock_session(&state)?;
-    ensure_campaign_running(&session)?;
-
-    if session.campaign.active_faction != session.player_faction {
-        return Err(
-            "the deterministic opponent must finish before the player can end another turn"
-                .to_owned(),
-        );
-    }
-
     let mut next = session.clone();
     next.campaign
-        .end_turn()
+        .end_player_turn(&session.player_faction, seed)
         .map_err(|error| error.to_string())?;
-
-    if next.campaign.winner().is_none() {
-        let player_faction = next.player_faction.clone();
-        next.campaign
-            .play_ai_turn(&player_faction, seed)
-            .map_err(|error| error.to_string())?;
-    }
 
     let path = campaign_save_path(&app)?;
     save_session_to_path(&next, &path)?;

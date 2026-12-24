@@ -8,6 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use medieval_controls::{TacticalControlRequest, TacticalControls};
 use medieval_core::{
     BattlePoint, BattleSide, BattlefieldLocation, FlatBattlefield, Formation,
     TACTICAL_TICKS_PER_SECOND, TacticalBattle, TacticalBattleResult, TacticalBattleSeed,
@@ -17,10 +18,8 @@ use medieval_renderer::{AudioBudget, BattleAudioFrame, BattleRenderSnapshot, Gpu
 use serde::Serialize;
 use tauri::{Manager, State, WebviewWindow, Window, WindowEvent};
 
-mod controls;
 mod input;
 
-use controls::{TacticalControlRequest, TacticalControls};
 use input::DesktopInputState;
 #[cfg(any(target_os = "windows", target_os = "macos"))]
 use input::install_browser_input_listener;
@@ -84,29 +83,12 @@ impl NativeBattleSession {
         let ticks = u32::try_from(self.tick_remainder.as_nanos() / u128::from(tick_nanos))
             .expect("a one-second frame interval fits in u32 ticks");
         self.tick_remainder -= Duration::from_nanos(u64::from(ticks) * tick_nanos);
-        let plan_interval = u64::from(TACTICAL_TICKS_PER_SECOND);
-        if self.battle.campaign_seed().is_some() && self.battle.tick() == 0 {
-            // The opponent plans its first orders on the deployed layout.
+        if self.battle.campaign_seed().is_some() {
             self.battle
-                .plan_opponent_orders(BattleSide::Defender)
+                .advance_ticks_against_opponent(ticks, BattleSide::Defender)
                 .expect("core opponent planning uses only valid active units");
-        }
-        // Batches end at the replanning ticks, so the same tick sees the same
-        // opponent orders no matter how ticks were grouped into frames.
-        let mut remaining = ticks;
-        while remaining > 0 && self.battle.state() == TacticalBattleState::Running {
-            let into_interval = u32::try_from(self.battle.tick() % plan_interval)
-                .expect("the planning interval fits in u32 ticks");
-            let batch = remaining.min(TACTICAL_TICKS_PER_SECOND - into_interval);
-            self.battle.advance_ticks(batch);
-            remaining -= batch;
-            if self.battle.campaign_seed().is_some()
-                && self.battle.tick().is_multiple_of(plan_interval)
-            {
-                self.battle
-                    .plan_opponent_orders(BattleSide::Defender)
-                    .expect("core opponent planning uses only valid active units");
-            }
+        } else {
+            self.battle.advance_ticks(ticks);
         }
         self.controls.sync_with_battle(&self.battle);
     }
@@ -439,10 +421,7 @@ pub async fn open_native_campaign_battle(
 ) -> Result<NativeBattleOpenResult, String> {
     // The campaign battle opens in deployment; the opponent plans its first
     // orders when the player starts it (Enter in the battle window).
-    let battle = TacticalBattle::from_campaign_seed(FlatBattlefield::new(120_000, 80_000), seed)
-        .map_err(|error| error.to_string())?
-        .into_deployment()
-        .map_err(|error| error.to_string())?;
+    let battle = TacticalBattle::open_campaign_battle(seed).map_err(|error| error.to_string())?;
     let player_side = BattleSide::Attacker;
     let controls = TacticalControls::new(&battle, player_side);
     open_session(

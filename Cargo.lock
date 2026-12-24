@@ -1860,6 +1860,7 @@ version = "0.1.0"
 dependencies = [
  "gdk",
  "gtk",
+ "medieval-controls",
  "medieval-core",
  "medieval-renderer",
  "serde",
@@ -1867,6 +1868,15 @@ dependencies = [
  "tauri",
  "tauri-build",
  "wgpu",
+]
+
+[[package]]
+name = "medieval-controls"
+version = "0.1.0"
+dependencies = [
+ "medieval-core",
+ "medieval-renderer",
+ "serde",
 ]
 
 [[package]]

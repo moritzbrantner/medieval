@@ -1,3 +1,8 @@
+//! What a player can do in a tactical battle, independent of the surface: the
+//! camera, the selection, control groups and the semantic requests that become
+//! core orders. The browser battle and the desktop battle window both drive
+//! this crate; they only translate physical input into its requests.
+
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt,
@@ -610,6 +615,10 @@ impl TacticalControls {
         Ok(())
     }
 
+    /// Drops units that can no longer receive orders from the selection and the
+    /// control groups. Only ticks take a unit out of the player's hands on
+    /// their own, so a surface calls this after every advance and before it
+    /// projects the view.
     pub fn sync_with_battle(&mut self, battle: &TacticalBattle) {
         let player_side = self.player_side;
         self.selected_units
@@ -626,6 +635,42 @@ impl TacticalControls {
     #[must_use]
     pub const fn attack_move_armed(&self) -> bool {
         self.attack_move_armed
+    }
+
+    /// Non-empty control groups in ascending group order.
+    #[must_use]
+    pub fn control_groups(&self) -> Vec<(u8, Vec<String>)> {
+        self.control_groups
+            .iter()
+            .filter(|(_, unit_ids)| !unit_ids.is_empty())
+            .map(|(group, unit_ids)| (*group, unit_ids.iter().cloned().collect()))
+            .collect()
+    }
+
+    /// The order a click on open ground gives the selection: an armed attack
+    /// move first, Shift to move and face, otherwise a plain move. Control
+    /// queues the move as a waypoint.
+    #[must_use]
+    pub fn ground_order(
+        &self,
+        destination: BattlePoint,
+        shift: bool,
+        control: bool,
+    ) -> TacticalControlRequest {
+        TacticalControlRequest {
+            kind: if self.attack_move_armed {
+                "attackMoveSelected"
+            } else if shift && !control {
+                "moveAndFaceSelected"
+            } else {
+                "moveSelected"
+            }
+            .to_owned(),
+            queued: Some(control),
+            x_mm: Some(destination.x_mm),
+            y_mm: Some(destination.y_mm),
+            ..TacticalControlRequest::default()
+        }
     }
 
     #[must_use]
@@ -998,6 +1043,7 @@ mod tests {
             controls.selected_unit_ids().collect::<Vec<_>>(),
             vec!["formed"]
         );
+        assert_eq!(controls.control_groups(), [(1, vec!["formed".to_owned()])]);
         controls.clear_selection();
         controls
             .apply_request(
@@ -1012,6 +1058,43 @@ mod tests {
         assert_eq!(
             controls.selected_unit_ids().collect::<Vec<_>>(),
             vec!["formed"]
+        );
+    }
+
+    #[test]
+    fn ground_orders_follow_the_armed_attack_move_and_the_modifiers() {
+        let mut battle = sample_battle();
+        let mut controls = TacticalControls::new(&battle, BattleSide::Attacker);
+        let point = BattlePoint::new(40_000, 30_000);
+        for (shift, control, kind) in [
+            (false, false, "moveSelected"),
+            (true, false, "moveAndFaceSelected"),
+            (false, true, "moveSelected"),
+            (true, true, "moveSelected"),
+        ] {
+            let request = controls.ground_order(point, shift, control);
+            assert_eq!(
+                (request.kind.as_str(), request.queued),
+                (kind, Some(control))
+            );
+            assert_eq!((request.x_mm, request.y_mm), (Some(40_000), Some(30_000)));
+        }
+        for request in [
+            TacticalControlRequest {
+                kind: "selectReplace".to_owned(),
+                unit_ids: Some(vec!["attacker-a".to_owned()]),
+                ..TacticalControlRequest::default()
+            },
+            TacticalControlRequest {
+                kind: "armAttackMove".to_owned(),
+                ..TacticalControlRequest::default()
+            },
+        ] {
+            controls.apply_request(&mut battle, request).unwrap();
+        }
+        assert_eq!(
+            controls.ground_order(point, true, false).kind,
+            "attackMoveSelected"
         );
     }
 

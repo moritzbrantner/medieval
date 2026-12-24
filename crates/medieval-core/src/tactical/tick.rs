@@ -57,6 +57,34 @@ impl TacticalBattle {
         counters
     }
 
+    /// Advances like [`Self::advance_ticks`] while the core planner commands
+    /// `opponent`: once on the tick-0 layout and then every
+    /// [`TACTICAL_TICKS_PER_SECOND`] ticks. Batches end at the replanning
+    /// ticks, so the same tick sees the same opponent orders no matter how a
+    /// surface groups ticks into frames.
+    pub fn advance_ticks_against_opponent(
+        &mut self,
+        ticks: u32,
+        opponent: BattleSide,
+    ) -> Result<(), TacticalError> {
+        let interval = u64::from(TACTICAL_TICKS_PER_SECOND);
+        if self.tick == 0 {
+            self.plan_opponent_orders(opponent)?;
+        }
+        let mut remaining = ticks;
+        while remaining > 0 && self.state == TacticalBattleState::Running {
+            let into_interval =
+                u32::try_from(self.tick % interval).expect("the planning interval fits in u32");
+            let batch = remaining.min(TACTICAL_TICKS_PER_SECOND - into_interval);
+            self.advance_ticks(batch);
+            remaining -= batch;
+            if self.tick.is_multiple_of(interval) {
+                self.plan_opponent_orders(opponent)?;
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn ensure_running(&self) -> Result<(), TacticalError> {
         match self.state {
             TacticalBattleState::Running => Ok(()),

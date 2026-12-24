@@ -3,6 +3,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
+use medieval_controls::{TacticalControlError, TacticalControlRequest, TacticalControls};
 use medieval_core::{BattlePoint, BattleSide, TacticalBattle};
 use medieval_renderer::BattleRenderSnapshot;
 use serde::Deserialize;
@@ -10,7 +11,6 @@ use serde::Deserialize;
 use tauri::Listener;
 use tauri::Window;
 
-use super::controls::{TacticalControlError, TacticalControlRequest, TacticalControls};
 use super::{NativeBattleSession, SharedError, SharedSession};
 
 #[cfg(any(target_os = "windows", target_os = "macos"))]
@@ -455,24 +455,8 @@ impl DesktopInputState {
             };
         }
         let destination = viewport_to_world(battle, controls, sample)?;
-        let result = apply_control(
-            battle,
-            controls,
-            TacticalControlRequest {
-                kind: if controls.attack_move_armed() {
-                    "attackMoveSelected"
-                } else if modifiers.shift && !modifiers.control {
-                    "moveAndFaceSelected"
-                } else {
-                    "moveSelected"
-                }
-                .to_owned(),
-                queued: Some(modifiers.control),
-                x_mm: Some(destination.x_mm),
-                y_mm: Some(destination.y_mm),
-                ..TacticalControlRequest::default()
-            },
-        );
+        let request = controls.ground_order(destination, modifiers.shift, modifiers.control);
+        let result = apply_control(battle, controls, request);
         match result {
             Err(error) if error == TacticalControlError::NoUnitsSelected.to_string() => Ok(()),
             other => other,

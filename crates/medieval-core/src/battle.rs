@@ -1,3 +1,5 @@
+use std::fmt;
+
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -79,6 +81,37 @@ pub struct BattleReport {
     pub outcome: BattleOutcome,
     pub captured: bool,
     pub defender_retreat_province: Option<String>,
+}
+
+/// Why the player's turn could not be ended. The campaign is then unchanged.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PlayerTurnError {
+    CampaignOver { winner: String },
+    OpponentTurn,
+    Rejected(CampaignError),
+}
+
+impl fmt::Display for PlayerTurnError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::CampaignOver { winner } => {
+                write!(formatter, "campaign is over; {winner} has already won")
+            }
+            Self::OpponentTurn => write!(
+                formatter,
+                "the deterministic opponent must finish before the player can end another turn"
+            ),
+            Self::Rejected(error) => error.fmt(formatter),
+        }
+    }
+}
+
+impl std::error::Error for PlayerTurnError {}
+
+impl From<CampaignError> for PlayerTurnError {
+    fn from(error: CampaignError) -> Self {
+        Self::Rejected(error)
+    }
 }
 
 impl CampaignState {
@@ -314,6 +347,32 @@ impl CampaignState {
                     .collect();
                 (living.len() == 1).then(|| living[0].to_owned())
             })
+    }
+
+    /// Refuses player orders once the campaign has a winner.
+    pub fn ensure_undecided(&self) -> Result<(), PlayerTurnError> {
+        match self.winner() {
+            Some(winner) => Err(PlayerTurnError::CampaignOver { winner }),
+            None => Ok(()),
+        }
+    }
+
+    /// Ends the player's turn and plays the opponent's answer to it, as one
+    /// step: on any error the campaign keeps its state from before the call.
+    pub fn end_player_turn(
+        &mut self,
+        player_faction: &str,
+        seed: u64,
+    ) -> Result<(), PlayerTurnError> {
+        self.ensure_undecided()?;
+        if self.active_faction != player_faction {
+            return Err(PlayerTurnError::OpponentTurn);
+        }
+        let mut next = self.clone();
+        next.end_turn()?;
+        next.play_ai_turn(player_faction, seed)?;
+        *self = next;
+        Ok(())
     }
 
     /// Play one complete deterministic AI faction turn using the same public
@@ -705,6 +764,44 @@ mod tests {
             Err(CampaignError::FactionNotFound(_))
         ));
         assert_eq!(campaign, before);
+    }
+
+    #[test]
+    fn ending_the_player_turn_plays_the_opponent_and_returns_to_the_player() {
+        let mut campaign = new_campaign();
+        let mut step_by_step = campaign.clone();
+        campaign.end_player_turn("england", 1).unwrap();
+        step_by_step.end_turn().unwrap();
+        step_by_step.play_ai_turn("england", 1).unwrap();
+        assert_eq!(campaign, step_by_step);
+        assert_eq!(campaign.active_faction, "england");
+    }
+
+    #[test]
+    fn a_refused_player_turn_leaves_the_campaign_unchanged() {
+        let mut campaign = contested_campaign();
+        let before = campaign.clone();
+        assert_eq!(
+            campaign.end_player_turn("england", 1),
+            Err(PlayerTurnError::Rejected(CampaignError::BattlePending))
+        );
+        assert_eq!(
+            campaign.end_player_turn("france", 1),
+            Err(PlayerTurnError::OpponentTurn)
+        );
+        assert_eq!(campaign, before);
+
+        for province in &mut campaign.provinces {
+            province.owner = "england".into();
+        }
+        let won = campaign.clone();
+        assert_eq!(
+            campaign.end_player_turn("england", 1),
+            Err(PlayerTurnError::CampaignOver {
+                winner: "england".to_owned()
+            })
+        );
+        assert_eq!(campaign, won);
     }
 
     #[test]

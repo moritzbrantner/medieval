@@ -1,14 +1,8 @@
 import assert from "node:assert/strict";
-import { readdir, readFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 
-async function readTacticalCore() {
-  const root = new URL("../crates/medieval-core/src/", import.meta.url);
-  const modules = await readdir(new URL("tactical/", root));
-  const paths = ["tactical.rs", ...modules.map((name) => `tactical/${name}`)];
-  const sources = await Promise.all(paths.map((path) => readFile(new URL(path, root), "utf8")));
-  return sources.join("\n");
-}
+import { readRustModule } from "./support/rust-source.mjs";
 
 const [
   html,
@@ -16,8 +10,8 @@ const [
   script,
   launcher,
   wasmRust,
-  nativeControls,
-  browserControls,
+  nativeBattle,
+  controls,
   pages,
   tacticalCore,
   terrainCore,
@@ -27,11 +21,11 @@ const [
   readFile(new URL("../web/index.html", import.meta.url), "utf8"),
   readFile(new URL("../web/battle-sandbox.js", import.meta.url), "utf8"),
   readFile(new URL("../web/native-battle.js", import.meta.url), "utf8"),
-  readFile(new URL("../web-battle-wasm/src/lib.rs", import.meta.url), "utf8"),
-  readFile(new URL("../src-tauri/src/native_battle/controls.rs", import.meta.url), "utf8"),
-  readFile(new URL("../web-battle-wasm/src/controls.rs", import.meta.url), "utf8"),
+  readRustModule("web-battle-wasm/src/"),
+  readRustModule("src-tauri/src/native_battle.rs", "src-tauri/src/native_battle/"),
+  readRustModule("crates/medieval-controls/src/"),
   readFile(new URL("../.github/workflows/pages.yml", import.meta.url), "utf8"),
-  readTacticalCore(),
+  readRustModule("crates/medieval-core/src/tactical.rs", "crates/medieval-core/src/tactical/"),
   readFile(new URL("../crates/medieval-core/src/terrain.rs", import.meta.url), "utf8"),
   readFile(new URL("../crates/medieval-renderer/src/scene.rs", import.meta.url), "utf8"),
 ]);
@@ -90,7 +84,8 @@ test("browser sandbox renders through wgpu and advances the real tactical core",
   assert.match(wasmRust, /SurfaceTarget::Canvas/);
   assert.match(wasmRust, /GpuBattleRenderer/);
   assert.match(wasmRust, /TACTICAL_TICKS_PER_SECOND/);
-  assert.match(wasmRust, /battle\.advance_ticks\(pending_ticks\)/);
+  assert.match(wasmRust, /\.advance_ticks_against_opponent\(ticks, OPPONENT_SIDE\)/);
+  assert.match(tacticalCore, /fn advance_ticks_against_opponent\([\s\S]*self\.advance_ticks\(batch\)/);
   assert.match(wasmRust, /TacticalControls/);
   assert.match(wasmRust, /TacticalBattle::deploy/);
   assert.match(wasmRust, /deployment_zones/);
@@ -101,7 +96,8 @@ test("browser sandbox renders through wgpu and advances the real tactical core",
   assert.match(wasmRust, /terrain\.ground_cover_at\(battlefield, position\)/);
   assert.match(wasmRust, /\.ranged_target_damage_factor_milli\(battlefield, position\)/);
   assert.match(wasmRust, /terrain\.elevation_damage_factor_milli/);
-  assert.match(wasmRust, /plan_opponent_orders\(BattleSide::Defender\)/);
+  assert.match(wasmRust, /const OPPONENT_SIDE: BattleSide = BattleSide::Defender/);
+  assert.match(wasmRust, /plan_opponent_orders\(OPPONENT_SIDE\)/);
   assert.match(wasmRust, /battle_sandbox_start/);
   assert.match(wasmRust, /battle_sandbox_pointer/);
 });
@@ -137,17 +133,25 @@ test("terrain combat modifiers stay Rust-owned while browser status only project
 });
 
 test("native and browser runtimes consume one tactical control implementation", () => {
-  assert.match(nativeControls, /include!\("\.\.\/\.\.\/\.\.\/crates\/medieval-controls\/src\/lib\.rs"\)/);
-  assert.match(browserControls, /include!\("\.\.\/\.\.\/crates\/medieval-controls\/src\/lib\.rs"\)/);
+  assert.match(controls, /pub struct TacticalControls/);
+  for (const adapter of [nativeBattle, wasmRust]) {
+    assert.match(adapter, /use medieval_controls::\{[^}]*TacticalControls/);
+    assert.doesNotMatch(adapter, /struct TacticalControls|enum TacticalControlIntent/);
+  }
 });
 
-test("browser snapshots reconcile autonomous routing before exposing selection", () => {
-  assert.match(browserControls, /fn reconcile_with_battle\([\s\S]*self\.sync_with_battle\(battle\)/);
-  const renderView = browserControls.slice(browserControls.indexOf("pub fn render_view"));
-  const reconcileIndex = renderView.indexOf("controls.reconcile_with_battle(battle);");
-  const renderIndex = renderView.indexOf("controls.render_view(battle)");
-  assert.ok(reconcileIndex >= 0, "browser render snapshots must reconcile the shared control state");
-  assert.ok(renderIndex > reconcileIndex, "selection must be reconciled before projection/status reads it");
+test("opponent planning on fixed ticks stays core-owned on both surfaces", () => {
+  for (const adapter of [nativeBattle, wasmRust]) {
+    assert.match(adapter, /\.advance_ticks_against_opponent\(/);
+    assert.doesNotMatch(adapter, /REPLAN|plan_interval|is_multiple_of/);
+  }
+});
+
+test("both surfaces reconcile autonomous routing before exposing selection", () => {
+  // Ticks are the only way a unit leaves the player's hands on its own.
+  for (const adapter of [nativeBattle, wasmRust]) {
+    assert.match(adapter, /\.advance_ticks_against_opponent\([\s\S]{0,300}\.sync_with_battle\(/);
+  }
 });
 
 test("Pages creates browser bindings from the tactical WASM artifact", () => {

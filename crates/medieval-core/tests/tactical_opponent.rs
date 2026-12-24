@@ -1,5 +1,6 @@
 use medieval_core::{
-    BattlePoint, BattleSide, FlatBattlefield, Formation, TacticalBattle, TacticalUnit,
+    BattlePoint, BattleSide, FlatBattlefield, Formation, TACTICAL_TICKS_PER_SECOND, TacticalBattle,
+    TacticalUnit,
 };
 
 fn battle(reverse: bool) -> TacticalBattle {
@@ -100,4 +101,46 @@ fn replanning_replaces_an_escaped_target_and_preserves_withdrawal() {
     let before = battle.clone();
     battle.plan_opponent_orders(BattleSide::Defender).unwrap();
     assert_eq!(battle, before);
+}
+
+/// Both surfaces advance through `advance_ticks_against_opponent`; how a
+/// surface groups ticks into frames must not change what the opponent does.
+#[test]
+fn opponent_replanning_does_not_depend_on_tick_batches() {
+    let mut campaign = medieval_core::new_campaign();
+    campaign.move_army("england-main", "paris").unwrap();
+    let mut battle =
+        TacticalBattle::open_campaign_battle(campaign.pending_tactical_battle_seed().unwrap())
+            .unwrap();
+    let mut deployed = battle.clone();
+    deployed
+        .advance_ticks_against_opponent(5, BattleSide::Defender)
+        .unwrap();
+    assert_eq!(deployed, battle, "nothing moves during deployment");
+    battle.begin_battle().unwrap();
+
+    // The contract written out: plan on tick 0 and then once per second.
+    let mut reference = battle.clone();
+    let mut batched = battle;
+    reference
+        .plan_opponent_orders(BattleSide::Defender)
+        .unwrap();
+    for batch in [0, 1, 3, 7, 19, 20, 21, 45, 64, 120, 300] {
+        batched
+            .advance_ticks_against_opponent(batch, BattleSide::Defender)
+            .unwrap();
+        for _ in 0..batch {
+            reference.advance_ticks(1);
+            if reference
+                .tick()
+                .is_multiple_of(u64::from(TACTICAL_TICKS_PER_SECOND))
+            {
+                reference
+                    .plan_opponent_orders(BattleSide::Defender)
+                    .unwrap();
+            }
+        }
+        assert_eq!(batched, reference, "after a batch of {batch}");
+    }
+    assert_eq!(batched.tick(), 600);
 }
