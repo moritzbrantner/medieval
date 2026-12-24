@@ -131,7 +131,7 @@ function renderProvincePanel() {
     options: provinceOptions?.provinceId === province?.id ? provinceOptions : undefined,
     factionName,
     provinceName,
-    actions: { selectArmy, queueRecruitment, queueConstruction, queueSettlementUpgrade, setTaxPolicy },
+    actions: provinceActions,
   });
 }
 
@@ -262,25 +262,8 @@ function renderCourtPanel() {
       || Boolean(campaign.pendingBattle)
       || campaign.activeFaction !== playerFaction,
     provinceName,
-    onCommand: runCourtCommand,
+    onCommand: runCampaignCommand,
   });
-}
-
-async function runCourtCommand(command, args) {
-  if (!invoke || campaignWinner || campaignBusy) return;
-
-  setCampaignBusy(true);
-  errorBox.hidden = true;
-  try {
-    campaign = await invoke(command, args);
-    await refreshCampaignWinner();
-    await refreshProvinceOptions();
-    renderCampaign();
-  } catch (error) {
-    reportError(error);
-  } finally {
-    setCampaignBusy(false);
-  }
 }
 
 function renderChronicle() {
@@ -296,30 +279,12 @@ function renderDiplomacyPanel() {
   renderDiplomacy(diplomacyDetail, diplomacy, {
     busy: campaignBusy || Boolean(campaignWinner),
     factionName,
-    onCommand: runDiplomaticCommand,
+    onCommand: (command) => runCampaignCommand("diplomatic_command", { command }, clearMovementSelection),
   });
 }
 
 async function refreshDiplomacy() {
   diplomacy = invoke && campaign ? await invoke("faction_diplomacy") : undefined;
-}
-
-async function runDiplomaticCommand(command) {
-  if (!invoke || campaignWinner || campaignBusy) return;
-
-  setCampaignBusy(true);
-  errorBox.hidden = true;
-  try {
-    campaign = await invoke("diplomatic_command", { command });
-    await refreshCampaignWinner();
-    clearMovementSelection();
-    await refreshProvinceOptions();
-    renderCampaign();
-  } catch (error) {
-    reportError(error);
-  } finally {
-    setCampaignBusy(false);
-  }
 }
 
 function syncCampaignActions() {
@@ -417,6 +382,53 @@ async function refreshProvinceOptions() {
   };
 }
 
+function selectHomeProvince() {
+  selectedProvinceId = campaign.provinces.find((province) => province.owner === playerFaction)?.id
+    ?? campaign.provinces[0]?.id;
+}
+
+// Runs one campaign operation with every control locked. A failure is shown,
+// and `failureStatus` says what it means for the save.
+async function whileCampaignBusy(operation, failureStatus) {
+  setCampaignBusy(true);
+  errorBox.hidden = true;
+  try {
+    await operation();
+  } catch (error) {
+    if (failureStatus) setSaveStatus(failureStatus);
+    reportError(error);
+  } finally {
+    setCampaignBusy(false);
+  }
+}
+
+// Reads every Rust projection again after `campaign` was replaced, then
+// renders. `select` may change the selection in between.
+async function refreshCampaign(select) {
+  await refreshCampaignWinner();
+  select?.();
+  await refreshProvinceOptions();
+  renderCampaign();
+}
+
+// Sends one player order; Rust answers with the campaign after it.
+async function runCampaignCommand(command, args, select) {
+  if (!invoke || campaignWinner || campaignBusy) return;
+
+  await whileCampaignBusy(async () => {
+    campaign = await invoke(command, args);
+    await refreshCampaign(select);
+  });
+}
+
+const provinceActions = {
+  selectArmy,
+  queueRecruitment: (provinceId, unit) => runCampaignCommand("queue_recruitment", { provinceId, unit }),
+  queueConstruction: (provinceId, building) => runCampaignCommand("queue_construction", { provinceId, building }),
+  queueSettlementUpgrade: (provinceId) => runCampaignCommand("queue_settlement_upgrade", { provinceId }),
+  setTaxPolicy: (provinceId, policy) => runCampaignCommand("set_tax_policy", { provinceId, policy }),
+};
+
 async function ensureCampaignLoaded() {
   if (campaign) return;
   if (!invoke) {
@@ -429,8 +441,7 @@ async function ensureCampaignLoaded() {
     invoke("campaign_winner"),
   ]);
   playerFactionSelect.value = playerFaction;
-  selectedProvinceId = campaign.provinces.find((province) => province.owner === playerFaction)?.id
-    ?? campaign.provinces[0]?.id;
+  selectHomeProvince();
   await Promise.all([refreshProvinceOptions(), refreshEconomy(), refreshDiplomacy()]);
   renderCampaign();
 }
@@ -457,89 +468,14 @@ async function moveSelectedArmy(destination) {
   if (!invoke || !selectedArmyId || campaignWinner || campaignBusy) return;
 
   const armyId = selectedArmyId;
-  setCampaignBusy(true);
-  errorBox.hidden = true;
-  try {
+  await whileCampaignBusy(async () => {
     campaign = await invoke("move_army", { armyId, destination });
     if (campaign.pendingBattle) setSaveStatus("Pending battle autosaved. Fight or Auto-resolve can resume after loading.");
-    await refreshCampaignWinner();
-    selectedProvinceId = destination;
-    clearMovementSelection();
-    await refreshProvinceOptions();
-    renderCampaign();
-  } catch (error) {
-    reportError(error);
-  } finally {
-    setCampaignBusy(false);
-  }
-}
-
-async function queueRecruitment(provinceId, unit) {
-  if (!invoke || campaignWinner || campaignBusy) return;
-
-  setCampaignBusy(true);
-  errorBox.hidden = true;
-  try {
-    campaign = await invoke("queue_recruitment", { provinceId, unit });
-    await refreshCampaignWinner();
-    await refreshProvinceOptions();
-    renderCampaign();
-  } catch (error) {
-    reportError(error);
-  } finally {
-    setCampaignBusy(false);
-  }
-}
-
-async function queueConstruction(provinceId, building) {
-  if (!invoke || campaignWinner || campaignBusy) return;
-
-  setCampaignBusy(true);
-  errorBox.hidden = true;
-  try {
-    campaign = await invoke("queue_construction", { provinceId, building });
-    await refreshCampaignWinner();
-    await refreshProvinceOptions();
-    renderCampaign();
-  } catch (error) {
-    reportError(error);
-  } finally {
-    setCampaignBusy(false);
-  }
-}
-
-async function queueSettlementUpgrade(provinceId) {
-  if (!invoke || campaignWinner || campaignBusy) return;
-
-  setCampaignBusy(true);
-  errorBox.hidden = true;
-  try {
-    campaign = await invoke("queue_settlement_upgrade", { provinceId });
-    await refreshCampaignWinner();
-    await refreshProvinceOptions();
-    renderCampaign();
-  } catch (error) {
-    reportError(error);
-  } finally {
-    setCampaignBusy(false);
-  }
-}
-
-async function setTaxPolicy(provinceId, policy) {
-  if (!invoke || campaignWinner || campaignBusy) return;
-
-  setCampaignBusy(true);
-  errorBox.hidden = true;
-  try {
-    campaign = await invoke("set_tax_policy", { provinceId, policy });
-    await refreshCampaignWinner();
-    await refreshProvinceOptions();
-    renderCampaign();
-  } catch (error) {
-    reportError(error);
-  } finally {
-    setCampaignBusy(false);
-  }
+    await refreshCampaign(() => {
+      selectedProvinceId = destination;
+      clearMovementSelection();
+    });
+  });
 }
 
 function openBrowserCampaignBattle(seed) {
@@ -581,9 +517,8 @@ function openBrowserCampaignBattle(seed) {
 
 async function fightPendingBattle() {
   if (!invoke || !campaign?.pendingBattle || campaignWinner || campaignBusy) return;
-  setCampaignBusy(true);
-  errorBox.hidden = true;
-  try {
+
+  await whileCampaignBusy(async () => {
     if (campaign.pendingTacticalResult) {
       campaign = await invoke("finish_reconciled_tactical_battle");
     } else {
@@ -595,17 +530,12 @@ async function fightPendingBattle() {
       campaign = await invoke("apply_tactical_battle_result", { document });
     }
     setSaveStatus("Battle outcome autosaved.");
-    await refreshCampaignWinner();
-    const report = campaign.tacticalBattleReports?.at(-1);
-    if (report) selectedProvinceId = report.result.seed.targetProvince;
-    clearMovementSelection();
-    await refreshProvinceOptions();
-    renderCampaign();
-  } catch (error) {
-    reportError(error);
-  } finally {
-    setCampaignBusy(false);
-  }
+    await refreshCampaign(() => {
+      const report = campaign.tacticalBattleReports?.at(-1);
+      if (report) selectedProvinceId = report.result.seed.targetProvince;
+      clearMovementSelection();
+    });
+  });
 }
 
 async function resolvePendingBattle() {
@@ -617,46 +547,30 @@ async function resolvePendingBattle() {
     return;
   }
 
-  setCampaignBusy(true);
-  errorBox.hidden = true;
-  try {
+  await whileCampaignBusy(async () => {
     campaign = await invoke("resolve_pending_battle", { seed });
     setSaveStatus("Battle outcome autosaved.");
-    await refreshCampaignWinner();
-    const report = campaign.battleReports?.at(-1);
-    if (report) selectedProvinceId = report.targetProvince;
-    clearMovementSelection();
-    await refreshProvinceOptions();
-    renderCampaign();
-  } catch (error) {
-    reportError(error);
-  } finally {
-    setCampaignBusy(false);
-  }
+    await refreshCampaign(() => {
+      const report = campaign.battleReports?.at(-1);
+      if (report) selectedProvinceId = report.targetProvince;
+      clearMovementSelection();
+    });
+  });
 }
 
 async function saveCampaign() {
   if (!invoke || !campaign || campaignBusy) return;
 
-  setCampaignBusy(true);
-  errorBox.hidden = true;
-  try {
+  await whileCampaignBusy(async () => {
     await invoke("save_campaign");
     setSaveStatus(`Saved ${campaign.year}, turn ${campaign.turn}.`);
-  } catch (error) {
-    setSaveStatus("Save failed.");
-    reportError(error);
-  } finally {
-    setCampaignBusy(false);
-  }
+  }, "Save failed.");
 }
 
 async function loadCampaign() {
   if (!invoke || campaignBusy) return;
 
-  setCampaignBusy(true);
-  errorBox.hidden = true;
-  try {
+  await whileCampaignBusy(async () => {
     campaign = await invoke("load_campaign");
     resetPendingSiegeProfile();
     [playerFaction, campaignWinner] = await Promise.all([
@@ -665,66 +579,43 @@ async function loadCampaign() {
     ]);
     playerFactionSelect.value = playerFaction;
     clearMovementSelection();
-    selectedProvinceId = campaign.provinces.find((province) => province.owner === playerFaction)?.id
-      ?? campaign.provinces[0]?.id;
+    selectHomeProvince();
     await Promise.all([refreshProvinceOptions(), refreshEconomy(), refreshDiplomacy()]);
     renderCampaign();
     setSaveStatus(`Loaded ${campaign.year}, turn ${campaign.turn}.`);
-  } catch (error) {
-    setSaveStatus("Load failed; current campaign kept unchanged.");
-    reportError(error);
-  } finally {
-    setCampaignBusy(false);
-  }
+  }, "Load failed; current campaign kept unchanged.");
 }
 
 async function endPlayerTurn() {
   if (!invoke || campaignWinner || campaign?.pendingBattle || campaignBusy) return;
 
   const seed = campaign.turn;
-  setCampaignBusy(true);
-  errorBox.hidden = true;
-  try {
+  await whileCampaignBusy(async () => {
     campaign = await invoke("end_player_turn", { seed });
-    await refreshCampaignWinner();
-    clearMovementSelection();
-    if (!campaign.provinces.some((province) => province.id === selectedProvinceId)) {
-      selectedProvinceId = campaign.provinces[0]?.id;
-    }
-    await refreshProvinceOptions();
-    renderCampaign();
+    await refreshCampaign(() => {
+      clearMovementSelection();
+      if (!campaign.provinces.some((province) => province.id === selectedProvinceId)) {
+        selectedProvinceId = campaign.provinces[0]?.id;
+      }
+    });
     setSaveStatus(`Autosaved ${campaign.year}, turn ${campaign.turn}.`);
-  } catch (error) {
-    setSaveStatus("Turn did not commit because its autosave did not complete.");
-    reportError(error);
-  } finally {
-    setCampaignBusy(false);
-  }
+  }, "Turn did not commit because its autosave did not complete.");
 }
 
 async function startNewCampaign() {
   if (!invoke || campaignBusy) return;
 
   const requestedFaction = playerFactionSelect.value;
-  setCampaignBusy(true);
-  errorBox.hidden = true;
-  try {
+  await whileCampaignBusy(async () => {
     campaign = await invoke("start_new_campaign", { playerFaction: requestedFaction });
     resetPendingSiegeProfile();
     playerFaction = requestedFaction;
     campaignWinner = undefined;
     clearMovementSelection();
-    selectedProvinceId = campaign.provinces.find((province) => province.owner === playerFaction)?.id
-      ?? campaign.provinces[0]?.id;
-    await refreshCampaignWinner();
-    await refreshProvinceOptions();
-    renderCampaign();
+    selectHomeProvince();
+    await refreshCampaign();
     setSaveStatus("New campaign started; save manually or end the turn to autosave.");
-  } catch (error) {
-    reportError(error);
-  } finally {
-    setCampaignBusy(false);
-  }
+  });
 }
 
 campaignButton.addEventListener("click", async () => {

@@ -23,7 +23,7 @@ test("diplomacy is read from the viewer-scoped Rust projection", () => {
 });
 
 test("diplomatic legality comes from Rust and the UI only sends intents", () => {
-  assert.match(script, /invoke\("diplomatic_command", \{ command \}\)/);
+  assert.match(script, /runCampaignCommand\("diplomatic_command", \{ command \}/);
   assert.match(runtime, /case "diplomatic_command":/);
   assert.match(panel, /counterpart\.canProposePeace/);
   assert.match(panel, /counterpart\.canProposeAlliance/);

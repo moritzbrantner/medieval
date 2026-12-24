@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+
 import { readCampaignPage } from "./support/campaign-page.mjs";
 
 const [html, script, tauri, saveCore, persistenceCss] = await Promise.all([
@@ -70,22 +71,32 @@ test("campaign transitions share one busy gate so stale orders cannot cross turn
   assert.match(script, /selectArmyButton\.disabled = campaignBusy \|\|/);
   assert.match(script, /button\.disabled = campaignBusy;/);
 
-  const turnCommand = script.slice(
-    script.indexOf("async function endPlayerTurn()"),
-    script.indexOf("async function startNewCampaign()"),
-  );
-  const busyIndex = turnCommand.indexOf("setCampaignBusy(true);");
-  const invokeIndex = turnCommand.indexOf('invoke("end_player_turn"');
-  const releaseIndex = turnCommand.lastIndexOf("setCampaignBusy(false);");
+  const functionBody = (name) => {
+    const start = script.indexOf(`async function ${name}(`);
+    assert.ok(start >= 0, `${name} exists`);
+    return script.slice(start, script.indexOf("\n}\n", start));
+  };
 
-  assert.ok(busyIndex >= 0 && busyIndex < invokeIndex, "end turn must close the gate before invoking Rust");
-  assert.ok(releaseIndex > invokeIndex, "end turn must keep the gate closed through UI refresh");
+  const gate = functionBody("whileCampaignBusy");
+  const busyIndex = gate.indexOf("setCampaignBusy(true);");
+  const operationIndex = gate.indexOf("await operation();");
+  assert.ok(busyIndex >= 0 && busyIndex < operationIndex, "the gate closes before the operation");
+  assert.match(gate, /finally \{\s*setCampaignBusy\(false\);\s*\}$/, "the gate opens after it, also when it fails");
 
-  for (const action of ["moveSelectedArmy", "queueRecruitment", "resolvePendingBattle"]) {
-    const start = script.indexOf(`async function ${action}`);
-    const next = script.indexOf("\nasync function ", start + 1);
-    const body = script.slice(start, next >= 0 ? next : undefined);
-    assert.match(body, /campaignBusy\) return;/, `${action} must reject stale input while busy`);
+  for (const [action, command] of [
+    ["endPlayerTurn", 'invoke("end_player_turn"'],
+    ["moveSelectedArmy", 'invoke("move_army"'],
+    ["resolvePendingBattle", 'invoke("resolve_pending_battle"'],
+    ["runCampaignCommand", "invoke(command, args)"],
+  ]) {
+    const body = functionBody(action);
+    const rejectIndex = body.search(/campaignBusy\) return;/);
+    const gateIndex = body.indexOf("await whileCampaignBusy(async () => {");
+    const invokeIndex = body.indexOf(command);
+    const refreshIndex = body.indexOf("await refreshCampaign(");
+    assert.ok(rejectIndex >= 0 && rejectIndex < gateIndex, `${action} must reject stale input while busy`);
+    assert.ok(gateIndex < invokeIndex, `${action} must close the gate before invoking Rust`);
+    assert.ok(invokeIndex < refreshIndex, `${action} must keep the gate closed through UI refresh`);
   }
 });
 
