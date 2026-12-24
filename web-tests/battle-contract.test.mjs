@@ -2,9 +2,11 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
+import { readCampaignPage } from "./support/campaign-page.mjs";
+
 const [html, script] = await Promise.all([
   readFile(new URL("../web/index.html", import.meta.url), "utf8"),
-  readFile(new URL("../web/main.js", import.meta.url), "utf8"),
+  readCampaignPage(),
 ]);
 
 test("battle resolution is an explicit seeded Rust command", () => {

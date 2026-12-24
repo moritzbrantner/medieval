@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { readCampaignPage } from "./support/campaign-page.mjs";
 
 const [html, script, tauri, saveCore, persistenceCss] = await Promise.all([
   readFile(new URL("../web/index.html", import.meta.url), "utf8"),
-  readFile(new URL("../web/main.js", import.meta.url), "utf8"),
+  readCampaignPage(),
   readFile(new URL("../src-tauri/src/lib.rs", import.meta.url), "utf8"),
   readFile(new URL("../crates/medieval-core/src/save.rs", import.meta.url), "utf8"),
   readFile(new URL("../web/persistence.css", import.meta.url), "utf8"),

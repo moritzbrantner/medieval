@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
-const script = await readFile(new URL("../web/main.js", import.meta.url), "utf8");
+import { readCampaignPage } from "./support/campaign-page.mjs";
+
+const script = await readCampaignPage();
+const economy = await readFile(new URL("../web/economy.js", import.meta.url), "utf8");
 
 test("recruitment options and rejection reasons come from Rust", () => {
   assert.match(
@@ -10,10 +13,10 @@ test("recruitment options and rejection reasons come from Rust", () => {
     /invoke\("recruitment_options", \{\s*provinceId: requestedProvinceId,?\s*\}\)/,
   );
   assert.match(script, /const requestedProvinceId = selectedProvinceId/);
-  assert.match(script, /const requestId = \+\+recruitmentRequestId/);
+  assert.match(script, /const requestId = \+\+provinceRequestId/);
   assert.match(
     script,
-    /requestId !== recruitmentRequestId \|\|\s*requestedProvinceId !== selectedProvinceId/,
+    /requestId !== provinceRequestId \|\|\s*requestedProvinceId !== selectedProvinceId/,
   );
   assert.match(script, /button\.disabled = campaignBusy \|\| !option\.available/);
   assert.match(script, /reason\.textContent = option\.reason/);
@@ -96,7 +99,7 @@ test("treasury breakdown and commitments come from the Rust economy overview", (
   assert.match(script, /async function refreshCampaignWinner\(\) \{[^}]*await refreshEconomy\(\);/);
   // No economic arithmetic in JavaScript: no sums, reductions, or rate tables
   // over income, upkeep, or commitments.
-  const economyCode = script.slice(script.indexOf("function renderEconomy"), script.indexOf("function renderCampaignOutcome"));
+  const economyCode = economy.slice(economy.indexOf("function renderEconomy("));
   assert.doesNotMatch(economyCode, /\.reduce\(|[+\-*]=|\b(cost|upkeep|income|treasury\w*)\s*[+\-*/]\s*\w/i);
 });
 
