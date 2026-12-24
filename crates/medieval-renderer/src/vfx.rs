@@ -22,18 +22,14 @@ use crate::{
     gpu::{
         GpuWorldInstance, SIEGE_ENGINE_ARM_HEIGHT_MM, SIEGE_ENGINE_BODY_HEIGHT_MM,
         SIEGE_ENGINE_CREW_OFFSET_MM, SIEGE_TOWER_HEIGHT_MM, SIEGE_WALL_HEIGHT_MM,
+        material::{
+            ARROW_MATERIAL, DUST_MATERIAL, RUBBLE_MATERIAL, SMOKE_MATERIAL, SPARK_MATERIAL,
+            SPLINTER_MATERIAL,
+        },
     },
     terrain::terrain_height_mm,
     vegetation::Frustum,
 };
-
-/// World material IDs; must match the VFX branches in `fs_main`.
-pub(crate) const ARROW_MATERIAL: f32 = 21.0;
-pub(crate) const DUST_MATERIAL: f32 = 22.0;
-pub(crate) const SPARK_MATERIAL: f32 = 23.0;
-pub(crate) const SMOKE_MATERIAL: f32 = 24.0;
-pub(crate) const RUBBLE_MATERIAL: f32 = 25.0;
-pub(crate) const SPLINTER_MATERIAL: f32 = 26.0;
 
 const PULSE_TICKS: u64 = TACTICAL_TICKS_PER_SECOND as u64;
 /// Arrow flight after the core pulse resolved the volley.

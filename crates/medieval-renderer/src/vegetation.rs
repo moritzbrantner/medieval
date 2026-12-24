@@ -14,7 +14,10 @@ use medieval_core::{BattlePoint, FlatBattlefield, TacticalTerrain, TacticalTerra
 use crate::{
     Camera3d,
     camera::CameraProjection,
-    gpu::GpuWorldInstance,
+    gpu::{
+        GpuWorldInstance,
+        material::{FOLIAGE_MATERIAL, WOOD_MATERIAL},
+    },
     terrain::{terrain_cell_bounds_mm, terrain_height_mm},
 };
 
@@ -30,8 +33,6 @@ const MID_LOD_MAX_DISTANCE_MM: f32 = 150_000.0;
 const FAR_LOD_CROWN_SCALE: f32 = 1.6;
 /// Trunk and three tapered crown tiers; mid trees draw two parts, far ones one.
 const NEAR_PARTS_PER_TREE: usize = 4;
-const TRUNK_MATERIAL: f32 = 17.0;
-const FOLIAGE_MATERIAL: f32 = 5.0;
 /// Aspect assumed before the first frame reports its viewport.
 pub(crate) const DEFAULT_VIEWPORT_ASPECT: f32 = 16.0 / 9.0;
 
@@ -194,7 +195,7 @@ impl Tree {
                 self.x,
                 self.ground_y + self.height * half_height,
                 self.z,
-                TRUNK_MATERIAL,
+                WOOD_MATERIAL,
             ],
             half_extent_routed: [
                 self.crown_width * 0.12,
@@ -465,7 +466,7 @@ mod tests {
             + near_stats.mid_clusters as usize * 16 * 2
             + near_stats.far_clusters as usize * 4;
         assert_eq!(out.len(), full_parts);
-        assert_eq!(out[0].center_material[3], TRUNK_MATERIAL);
+        assert_eq!(out[0].center_material[3], WOOD_MATERIAL);
         assert!(
             out[1..4]
                 .iter()

@@ -9,15 +9,16 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
+import { readRustModule } from "./support/rust-source.mjs";
+
 const read = (path) => readFile(new URL(`../${path}`, import.meta.url), "utf8");
-const [html, script, bindings, sharedControls, architecture, nativeBattle, nativeInput, campaignHandoff] = await Promise.all([
+const [html, script, bindings, sharedControls, architecture, nativeBattle, campaignHandoff] = await Promise.all([
   read("web/battle.html"),
   read("web/battle-sandbox.js"),
   read("web/battle-input-bindings.js"),
   read("crates/medieval-controls/src/lib.rs"),
   read("docs/BATTLE-ARCHITECTURE.md"),
-  read("src-tauri/src/native_battle.rs"),
-  read("src-tauri/src/native_battle/input.rs"),
+  readRustModule("src-tauri/src/native_battle.rs", "src-tauri/src/native_battle/"),
   read("crates/medieval-core/src/campaign_handoff.rs"),
 ]);
 
@@ -87,10 +88,9 @@ test("deployment placement and Start battle are shared Rust tactical controls", 
 test("desktop battles open in deployment and the native window has a minimal Start control", () => {
   // Scoped default: desktop shares the Rust semantics and gets a minimal
   // Start control; a full desktop deployment editor is a follow-up.
-  const desktop = `${nativeBattle}\n${nativeInput}`;
   assert.match(nativeBattle, /\.into_deployment\(\)/, "the desktop sandbox enters deployment");
   assert.match(nativeBattle, /TacticalBattle::open_campaign_battle\(seed\)/, "the desktop campaign battle uses the core entry");
   assert.match(campaignHandoff, /fn open_campaign_battle\([\s\S]{0,300}\.into_deployment\(\)/, "which enters deployment");
   assert.doesNotMatch(nativeBattle, /\.start\(\);/, "the desktop sandbox no longer starts at construction");
-  assert.match(desktop, /"startBattle"|begin_battle\(/, "the native battle window can start the battle");
+  assert.match(nativeBattle, /"startBattle"|begin_battle\(/, "the native battle window can start the battle");
 });

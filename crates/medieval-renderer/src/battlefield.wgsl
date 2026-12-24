@@ -10,23 +10,35 @@ struct CharacterPalette {
     colors: array<vec4<f32>, 56>,
 };
 
-// World material IDs from here up are banner flags; the offset is the
-// heraldry code (palette slot + 16 * division).
-const BANNER_MATERIAL_BASE: f32 = 32.0;
-// Must match the material constants in gpu.rs.
+// World material IDs. `gpu/material.rs` owns them; a test there compares the
+// two lists. VFX instances (21 to 26) carry their opacity in `visual.z` (the
+// `elevation` varying). IDs from the banner base up are flags; the offset is
+// the heraldry code (palette slot + 16 * division).
+const ATTACKER_ZONE_MATERIAL: f32 = 3.0;
+const DEFENDER_ZONE_MATERIAL: f32 = 4.0;
+const FOLIAGE_MATERIAL: f32 = 5.0;
 const WATER_MATERIAL: f32 = 6.0;
 const FORD_MATERIAL: f32 = 7.0;
+const WALL_MATERIAL: f32 = 8.0;
+const CLOSED_GATE_MATERIAL: f32 = 9.0;
+const TIMBER_MATERIAL: f32 = 10.0;
+const TOWER_MATERIAL: f32 = 11.0;
+const NEUTRAL_OBJECTIVE_MATERIAL: f32 = 12.0;
+const ATTACKER_OBJECTIVE_MATERIAL: f32 = 13.0;
+const DEFENDER_OBJECTIVE_MATERIAL: f32 = 14.0;
+const FACING_MATERIAL: f32 = 15.0;
+const LANDSCAPE_MATERIAL: f32 = 16.0;
+const WOOD_MATERIAL: f32 = 17.0;
 const SHADOW_MATERIAL: f32 = 18.0;
 const ROAD_MATERIAL: f32 = 19.0;
 const RAIN_MATERIAL: f32 = 20.0;
-// Battle VFX materials; must match the constants in vfx.rs. VFX instances
-// carry their opacity in `visual.z` (the `elevation` varying).
 const ARROW_MATERIAL: f32 = 21.0;
 const DUST_MATERIAL: f32 = 22.0;
 const SPARK_MATERIAL: f32 = 23.0;
 const SMOKE_MATERIAL: f32 = 24.0;
 const RUBBLE_MATERIAL: f32 = 25.0;
 const SPLINTER_MATERIAL: f32 = 26.0;
+const BANNER_MATERIAL_BASE: f32 = 32.0;
 
 fn is_material(value: f32, material: f32) -> bool {
     return abs(value - material) < 0.5;
@@ -215,7 +227,7 @@ fn vs_main(input: VertexInput) -> VertexOutput {
     var normal = cube_normal(input.vertex_index);
     // The same small instanced world mesh renders tapered, layered conifer
     // crowns. This is presentation geometry, independent of forest legality.
-    if input.center_material.w > 4.5 && input.center_material.w < 5.5 {
+    if is_material(input.center_material.w, FOLIAGE_MATERIAL) {
         let taper = mix(1.0, 0.10, (local.y + 1.0) * 0.5);
         local.x *= taper;
         local.z *= taper;
@@ -422,42 +434,36 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     var color = vec3<f32>(0.69, 0.18, 0.12);
     if input.material > ROAD_MATERIAL - 0.5 {
         color = road_color(input.local, input.world_position, top);
-    } else if input.material > 16.5 {
+    } else if input.material > WOOD_MATERIAL - 0.5 {
         color = vec3<f32>(0.26, 0.18, 0.10);
-    } else if input.material > 15.5 {
+    } else if input.material > LANDSCAPE_MATERIAL - 0.5 {
         color = vec3<f32>(0.25, 0.34, 0.18);
-    } else if input.material > 14.5 {
+    } else if input.material > FACING_MATERIAL - 0.5 {
         color = vec3<f32>(0.95, 0.85, 0.35);
-    } else if input.material > 13.5 {
+    } else if input.material > DEFENDER_OBJECTIVE_MATERIAL - 0.5 {
         color = vec3<f32>(0.18, 0.45, 0.92);
-    } else if input.material > 12.5 {
+    } else if input.material > ATTACKER_OBJECTIVE_MATERIAL - 0.5 {
         color = vec3<f32>(0.86, 0.22, 0.15);
-    } else if input.material > 11.5 {
+    } else if input.material > NEUTRAL_OBJECTIVE_MATERIAL - 0.5 {
         color = vec3<f32>(0.82, 0.68, 0.24);
-    } else if input.material > 10.5 {
+    } else if input.material > TOWER_MATERIAL - 0.5 {
         color = vec3<f32>(0.35, 0.32, 0.28);
-    } else if input.material > 9.5 {
+    } else if input.material > TIMBER_MATERIAL - 0.5 {
         color = vec3<f32>(0.42, 0.30, 0.18);
-    } else if input.material > 8.5 {
+    } else if input.material > CLOSED_GATE_MATERIAL - 0.5 {
         color = vec3<f32>(0.25, 0.20, 0.15);
-    } else if input.material > 7.5 {
+    } else if input.material > WALL_MATERIAL - 0.5 {
         color = vec3<f32>(0.48, 0.45, 0.40);
     } else if input.material > FORD_MATERIAL - 0.5 {
         color = ford_color(input.world_position, top);
     } else if input.material > WATER_MATERIAL - 0.5 {
         color = water_color(input.local, input.world_position, top);
-    } else if input.material > 4.5 {
+    } else if input.material > FOLIAGE_MATERIAL - 0.5 {
         color = mix(vec3<f32>(0.12, 0.29, 0.15), vec3<f32>(0.22, 0.37, 0.17), input.elevation);
-    } else if input.material > 3.5 {
+    } else if input.material > DEFENDER_ZONE_MATERIAL - 0.5 {
         color = vec3<f32>(0.18, 0.45, 0.92);
-    } else if input.material > 2.5 {
+    } else if input.material > ATTACKER_ZONE_MATERIAL - 0.5 {
         color = vec3<f32>(0.88, 0.24, 0.16);
-    } else if input.material > 1.5 {
-        let lowland = vec3<f32>(0.14, 0.21, 0.09);
-        let highland = vec3<f32>(0.40, 0.45, 0.20);
-        color = mix(lowland, highland, clamp(input.elevation, 0.0, 1.0));
-    } else if input.material > 0.5 {
-        color = vec3<f32>(0.12, 0.31, 0.67);
     }
     if input.routed > 0.5 {
         color = color * 0.42 + vec3<f32>(0.28, 0.28, 0.28);
