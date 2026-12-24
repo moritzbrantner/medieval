@@ -16,13 +16,14 @@ The current shipping and acceptance target is desktop. Android/iOS packaging, mo
 - **Targeted espionage — choice B:** a successful spy mission against an enemy army or garrison may yield a **precise, dated snapshot** of troop counts and composition. Those facts are legitimately observed historical intelligence only: they must not track hidden current movements, silently refresh or confer perpetual fog-of-war visibility. Ordinary one-hop reconnaissance still exposes only approximate strength and troop roles; human and AI must use the same faction-scoped information. See [#137](https://github.com/moritzbrantner/medieval/issues/137) and [#132](https://github.com/moritzbrantner/medieval/issues/132).
 - **No-heir ruler death — choice B:** when a ruler dies without a legitimate successor, the faction enters a **recoverable succession crisis**, not automatic painless replacement or immediate defeat. Rival claimants, instability/rebellions and meaningful political choices may determine a successor. The faction remains playable while the crisis resolves; terminal consequences, claimant mechanics and balancing require explicit future definition as their own gameplay slice. See [#119](https://github.com/moritzbrantner/medieval/issues/119) and [#118](https://github.com/moritzbrantner/medieval/issues/118).
 
-Both are owner-approved product intent, not evidence that the campaign features are implemented. Keep core authority and seeded deterministic resolution.
+The succession crisis is implemented; targeted espionage is approved intent and not implemented yet. Keep core authority and seeded deterministic resolution.
+
 ## Ownership boundaries
 
 - **`medieval-core` owns truth:** campaign state, adjacency, movement legality, economy, recruitment rules, combat resolution, AI decisions, seeded randomness, victory conditions, serialization versions, and future tactical simulation state.
 - **Tauri owns platform integration:** application lifecycle, constrained local save-file access, desktop packaging, and later platform integrations. Mobile remains a deferred target rather than part of the active acceptance surface.
-- **GitHub Pages is a Three.js demo/projection surface:** browser rendering, selection, camera/view state, accessibility, menu/navigation state, and translating gestures into explicit player intents may live there. It must not silently reimplement game rules, simulation, or trust decisions.
-- **The production desktop renderer is Rust + `wgpu`:** tactical rendering, GPU resource management, batching/instancing, and frame scheduling stay on the Rust side so desktop performance does not depend on the browser or Three.js demo.
+- **GitHub Pages is a playable browser surface:** it runs the Rust core and the shared `wgpu` renderer as WebAssembly. Menu and navigation state, accessibility, campaign presentation, and translating gestures into explicit player intents may live in JavaScript. It must not silently reimplement game rules, simulation, or trust decisions.
+- **The production desktop renderer is Rust + `wgpu`:** tactical rendering, GPU resource management, batching/instancing, and frame scheduling stay on the Rust side so desktop performance does not depend on the browser.
 - **Future real-time battles remain Rust-owned:** unit state, formation rules, morale, pathing, collision/combat outcomes, and deterministic simulation ticks. A renderer may project the simulation but cannot become the authority.
 - **RTS controls stay Medieval-local until a second real consumer exists:** camera, selection, control groups, and semantic tactical commands may be shaped for Medieval now. Extract shared gaming primitives only after another project proves which parts are genuinely common.
 - **`multiplayer-setup-service` owns rendezvous only:** lobby capabilities, targeted opaque WebRTC signaling, resilience helpers, TURN policy hooks, and optional peer-content coordination. It never owns Medieval gameplay truth or asset authority.
@@ -50,7 +51,7 @@ Both are owner-approved product intent, not evidence that the campaign features 
 
 **Exit:** Campaign and future Online Battle have independent entry points and the existing campaign remains playable through the menu.
 
-### 1. Army movement — complete in stacked dependency
+### 1. Army movement — complete
 
 - Select one army and request its legal destinations from Rust.
 - Rust validates active faction, adjacency, one-move-per-turn state, and pending-battle constraints.
@@ -61,7 +62,7 @@ Both are owner-approved product intent, not evidence that the campaign features 
 
 **Exit:** the player can create a conflict by moving an army across a border without moving campaign rules into JavaScript.
 
-### 2. Economy and recruitment — complete in stacked dependency
+### 2. Economy and recruitment — complete
 
 - Provincial income is computed in Rust from controlled territory and paid once at each faction-turn start.
 - Turn-start economy processing is idempotent for the same faction/turn pair.
@@ -111,7 +112,7 @@ Both are owner-approved product intent, not evidence that the campaign features 
 
 ## Tactical battle track
 
-A real Online Battle depends on this deterministic battle foundation. It does **not** need to wait for the full campaign handoff.
+A real Online Battle depends on this deterministic battle foundation. It does not depend on the campaign.
 
 The production renderer projects immutable `medieval-core` tactical snapshots through `medieval-renderer` into renderer-owned camera/view metadata and a batched `wgpu` instance stream. The native integration hosts that renderer in a dedicated desktop Tauri window with lazy GPU initialization, bounded main-thread frame scheduling, resize and lost-surface recovery, and explicit cleanup when the application window is destroyed. The native shell keeps a Rust-owned tactical session and reprojects its latest battle/control state before rendering instead of retaining one frozen preview snapshot.
 
@@ -123,11 +124,11 @@ Medieval also has a deliberately local RTS control and desktop-input model in Ru
 2. **Morale and combat — complete:** frontage, fatigue, simultaneous casualties, morale shocks, routs, pursuit.
 3. **Production desktop renderer — complete foundation:** Rust + `wgpu` battlefield projection, camera, selection, order previews, GPU batching/instancing, native Tauri window/surface/frame lifecycle, and session-backed snapshot refresh are in place.
 4. **Medieval RTS controls and desktop input — complete foundation:** click/Shift/Ctrl selection, drag-box selection, right-click move/engage, wheel and keyboard camera control, stop, control groups, order previews, Escape-close behavior, and fail-closed ordered browser input all converge on the same Rust-local semantic controls.
-5. **GitHub Pages demo renderer — complete acceptance foundation:** the browser projects the same authoritative tactical state, uses the shared Rust-local control semantics, and now has release-WASM Playwright acceptance for physical pointer/keyboard/wheel controls.
+5. **GitHub Pages battle — complete acceptance foundation:** the browser projects the same authoritative tactical state, uses the shared Rust-local control semantics, and now has release-WASM Playwright acceptance for physical pointer/keyboard/wheel controls.
 6. **Terrain and battlefield legality — complete foundation:** deterministic height/cell geometry, forest movement, explicit rivers/ford routing, elevation combat modifiers, and forest ranged protection live in `medieval-core`; renderers only project the core-owned terrain contract.
 7. **Procedural soldier animation and terrain contact presentation:** consume pinned `3d-lab` skeletal/procedural animation semantics for two-bone leg IK, foot planting/locking, pelvis correction, slope alignment, and later bounded motion warping. Derive presentation contact points/normals from the **core-owned terrain contract** or domain-neutral geometry kernels where applicable; `medieval-core` remains authoritative for movement, formation, combat, timing, and terrain legality. `physics-engine` is not required for proximity-only rules (see [geometry dependency retirement](physics-engine-integration.md)); reintroduce it only for an accepted physical-simulation feature. **First slice ([#97](https://github.com/moritzbrantner/medieval/issues/97)):** `medieval-renderer::soldier_motion` rigs the packaged part-group meshes as a `three-d-animation` skeleton, samples idle/walk/run/turn/routed clips into a GPU pose palette, derives gait from snapshot orders, and plants soles with pelvis correction and bounded slope alignment against `TacticalTerrain`. Two-bone leg IK waits for kneed character meshes; the current kit has single-segment legs. **Combat states ([#98](https://github.com/moritzbrantner/medieval/issues/98)):** ready/attack/defend stances follow core engagement targets, frontage and attack range; hit and death reactions play only core-reported `RenderSoldierEvent`s, and fallen soldiers are drawn apart from the living formation slots. The palette spans two WebGL2-sized uniform blocks. [#236](https://github.com/moritzbrantner/medieval/issues/236) still has to emit the localized hit/death events.
 8. **Sieges — complete foundation:** deterministic walls, gate state, towers, capture-point state, siege deployment, pathing constraints, and Rust/wgpu projection are in place. Browser acceptance currently proves closed-gate routing; open-gate traversal and physical capture progression remain follow-up evidence.
-9. **Campaign handoff — in progress:** a deterministic, serializable core-owned tactical composition seed now projects the pending campaign battle's exact attacker and defending army composition plus source-army provenance. Next map that seed into deterministic tactical deployment/formation profiles, then reconcile tactical casualties and control changes back into campaign state.
+9. **Campaign handoff — complete foundation:** a pending campaign battle opens as a core-owned tactical battle with the exact armies of both sides. Its casualties, retreats, and control changes are applied to the campaign once, with a persisted report.
 
 ## Online Battle track
 
@@ -146,7 +147,7 @@ See [`ONLINE-BATTLE.md`](ONLINE-BATTLE.md) for the full contract.
 
 ## Later campaign depth
 
-After the tactical handoff is proven, add depth incrementally: more factions and provinces, buildings, commanders/traits, diplomacy, agents, religion, rebellions, naval transport, historical events, and larger campaign maps.
+Buildings, commanders with traits, the faction court, and diplomacy are in place. Add further depth incrementally: more factions and provinces, agents, religion, rebellions, naval transport, historical events, and larger campaign maps.
 
 ## Deferred mobile track
 

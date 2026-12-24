@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
-const script = await readFile(new URL("../web/main.js", import.meta.url), "utf8");
+import { readCampaignPage } from "./support/campaign-page.mjs";
+
+const script = await readCampaignPage();
+const economy = await readFile(new URL("../web/economy.js", import.meta.url), "utf8");
 
 test("recruitment options and rejection reasons come from Rust", () => {
   assert.match(
@@ -10,10 +13,10 @@ test("recruitment options and rejection reasons come from Rust", () => {
     /invoke\("recruitment_options", \{\s*provinceId: requestedProvinceId,?\s*\}\)/,
   );
   assert.match(script, /const requestedProvinceId = selectedProvinceId/);
-  assert.match(script, /const requestId = \+\+recruitmentRequestId/);
+  assert.match(script, /const requestId = \+\+provinceRequestId/);
   assert.match(
     script,
-    /requestId !== recruitmentRequestId \|\|\s*requestedProvinceId !== selectedProvinceId/,
+    /requestId !== provinceRequestId \|\|\s*requestedProvinceId !== selectedProvinceId/,
   );
   assert.match(script, /button\.disabled = campaignBusy \|\| !option\.available/);
   assert.match(script, /reason\.textContent = option\.reason/);
@@ -23,7 +26,7 @@ test("recruitment options and rejection reasons come from Rust", () => {
 test("queueing recruitment sends an intent rather than mutating treasury or armies", () => {
   assert.match(
     script,
-    /invoke\("queue_recruitment", \{ provinceId, unit \}\)/,
+    /runCampaignCommand\("queue_recruitment", \{ provinceId, unit \}\)/,
   );
   assert.doesNotMatch(script, /\.treasury\s*[-+]?=/);
   assert.doesNotMatch(script, /\.levy\s*[-+]?=/);
@@ -51,7 +54,7 @@ test("settlement levels, effects, and upgrade rules come from Rust", () => {
     script,
     /invoke\("settlement_upgrade_option", \{ provinceId: requestedProvinceId \}\)/,
   );
-  assert.match(script, /invoke\("queue_settlement_upgrade", \{ provinceId \}\)/);
+  assert.match(script, /runCampaignCommand\("queue_settlement_upgrade", \{ provinceId \}\)/);
   assert.match(script, /button\.disabled = campaignBusy \|\| !settlementOption\.available/);
   assert.match(script, /reason\.textContent = settlementOption\.reason/);
   assert.match(script, /current\.incomeBonus/);
@@ -67,7 +70,7 @@ test("buildings, prerequisites, and construction rules come from Rust", () => {
     script,
     /invoke\("construction_options", \{ provinceId: requestedProvinceId \}\)/,
   );
-  assert.match(script, /invoke\("queue_construction", \{ provinceId, building \}\)/);
+  assert.match(script, /runCampaignCommand\("queue_construction", \{ provinceId, building \}\)/);
   assert.match(script, /button\.disabled = campaignBusy \|\| !option\.available/);
   assert.match(script, /construction\.buildingSlots/);
   assert.match(script, /option\.target\.cost/);
@@ -91,12 +94,13 @@ test("treasury breakdown and commitments come from the Rust economy overview", (
   assert.match(script, /economy\.recruitmentCommitted/);
   assert.match(script, /economy\.recruitmentUpkeep/);
   // Every legal campaign command refreshes the overview with the campaign.
-  const refreshes = script.match(/await refreshCampaignWinner\(\);/g) ?? [];
+  const refreshes = script.match(/await refreshCampaign\(/g) ?? [];
   assert.ok(refreshes.length >= 6);
+  assert.match(script, /async function refreshCampaign\(select\) \{\s*await refreshCampaignWinner\(\);/);
   assert.match(script, /async function refreshCampaignWinner\(\) \{[^}]*await refreshEconomy\(\);/);
   // No economic arithmetic in JavaScript: no sums, reductions, or rate tables
   // over income, upkeep, or commitments.
-  const economyCode = script.slice(script.indexOf("function renderEconomy"), script.indexOf("function renderCampaignOutcome"));
+  const economyCode = economy.slice(economy.indexOf("function renderEconomy("));
   assert.doesNotMatch(economyCode, /\.reduce\(|[+\-*]=|\b(cost|upkeep|income|treasury\w*)\s*[+\-*/]\s*\w/i);
 });
 
@@ -111,7 +115,7 @@ test("siege presentation follows the Rust battle seed, not province fields", () 
 
 test("tax policy, income breakdown, and projections come from Rust", () => {
   assert.match(script, /invoke\("province_taxation", \{ provinceId: requestedProvinceId \}\)/);
-  assert.match(script, /invoke\("set_tax_policy", \{ provinceId, policy \}\)/);
+  assert.match(script, /runCampaignCommand\("set_tax_policy", \{ provinceId, policy \}\)/);
   assert.match(script, /button\.disabled = campaignBusy \|\| option\.selected \|\| !taxation\.available/);
   assert.match(script, /reason\.textContent = taxation\.reason/);
   assert.match(script, /option\.projectedIncome/);

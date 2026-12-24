@@ -62,6 +62,11 @@ jobs:
         run: npm run test:e2e:controls
       - name: Test campaign battle loop end to end
         run: npm run test:e2e:campaign
+      - name: Set the online battle setup service
+        if: vars.MEDIEVAL_SETUP_API != ''
+        env:
+          MEDIEVAL_SETUP_API: ${{ vars.MEDIEVAL_SETUP_API }}
+        run: node scripts/write-deployment-config.mjs
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b
         with:

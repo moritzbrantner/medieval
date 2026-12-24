@@ -1,4 +1,10 @@
 /target
+/web-wasm/target
+/web-battle-wasm/target
+/web/pkg
+/node_modules
+/test-results
+/playwright-report
 /src-tauri/gen
 /web/generated-assets/medieval-camp-texture.svg
 /web/generated-assets/characters/
