@@ -7,9 +7,7 @@ use medieval_core::{
     BattleSide, BattlefieldLocation, Formation, SIEGE_CAPTURE_MAX_PROGRESS,
     TACTICAL_TICKS_PER_SECOND, TacticalBattle, TacticalBattleState,
 };
-use medieval_renderer::{
-    AtmosphereFixture, AtmosphereProfile, BattleRenderSnapshot, GpuBattleRenderer,
-};
+use medieval_renderer::{AtmosphereFixture, AtmosphereProfile, BattleRenderSnapshot};
 use web_sys::HtmlCanvasElement;
 
 use crate::{
@@ -20,17 +18,12 @@ use crate::{
         CameraStatus, CavalryStatus, ControlGroupStatus, SandboxStatus, UnitStatus,
         formation_status, side_name, unit_order_status,
     },
+    surface::BattleSurface,
 };
 
 const MAX_FRAME_DELTA_MS: f64 = 250.0;
 const PLAYER_SIDE: BattleSide = BattleSide::Attacker;
 const OPPONENT_SIDE: BattleSide = BattleSide::Defender;
-const CLEAR_COLOR: wgpu::Color = wgpu::Color {
-    r: 0.055,
-    g: 0.047,
-    b: 0.035,
-    a: 1.0,
-};
 
 pub(crate) struct PointerModifiers {
     pub(crate) shift: bool,
@@ -38,12 +31,7 @@ pub(crate) struct PointerModifiers {
 }
 
 pub(crate) struct BrowserSandbox {
-    pub(crate) canvas: HtmlCanvasElement,
-    surface: wgpu::Surface<'static>,
-    device: wgpu::Device,
-    queue: wgpu::Queue,
-    config: wgpu::SurfaceConfiguration,
-    renderer: GpuBattleRenderer,
+    surface: BattleSurface,
     pub(crate) battle: TacticalBattle,
     controls: TacticalControls,
     last_frame_ms: Option<f64>,
@@ -63,50 +51,15 @@ impl BrowserSandbox {
         location: BattlefieldLocation,
         campaign_seed: Option<medieval_core::TacticalBattleSeed>,
     ) -> Result<Self, String> {
-        let instance = wgpu::Instance::default();
-        let surface: wgpu::Surface<'static> = instance
-            .create_surface(wgpu::SurfaceTarget::Canvas(canvas.clone()))
-            .map_err(|error| format!("could not create WebGPU canvas surface: {error}"))?;
-        let adapter = instance
-            .request_adapter(&wgpu::RequestAdapterOptions {
-                power_preference: wgpu::PowerPreference::HighPerformance,
-                compatible_surface: Some(&surface),
-                ..Default::default()
-            })
-            .await
-            .map_err(|error| format!("could not select a WebGPU adapter: {error}"))?;
-        let (device, queue) = adapter
-            .request_device(&wgpu::DeviceDescriptor {
-                label: Some("Medieval browser tactical device"),
-                ..Default::default()
-            })
-            .await
-            .map_err(|error| format!("could not create the WebGPU device: {error}"))?;
-        let width = canvas.width().max(1);
-        let height = canvas.height().max(1);
-        let config = surface
-            .get_default_config(&adapter, width, height)
-            .ok_or_else(|| {
-                "selected WebGPU adapter cannot present to the battle canvas".to_owned()
-            })?;
-        surface.configure(&device, &config);
-
+        let surface = BattleSurface::open(canvas).await?;
         let battle = match &campaign_seed {
             Some(seed) => TacticalBattle::open_campaign_battle(seed.clone())
                 .map_err(|error| error.to_string())?,
             None => sample_battle(initial_army, location)?,
         };
         let controls = TacticalControls::new(&battle, PLAYER_SIDE);
-        let snapshot = BattleRenderSnapshot::capture(&battle, &controls.render_view(&battle));
-        let mut renderer = GpuBattleRenderer::new(&device, config.format);
-        renderer.upload_snapshot(&device, &queue, &snapshot);
         let mut sandbox = Self {
-            canvas,
             surface,
-            device,
-            queue,
-            config,
-            renderer,
             battle,
             controls,
             last_frame_ms: None,
@@ -423,10 +376,10 @@ impl BrowserSandbox {
             .map(|siege| serde_json::to_value(siege).expect("core siege snapshot is serializable"));
         serde_json::to_string(&SandboxStatus {
             tick: self.battle.tick(),
-            terrain_vertices: self.renderer.terrain_vertex_count(),
+            terrain_vertices: self.surface.renderer().terrain_vertex_count(),
             cavalry: CavalryStatus {
-                package: self.renderer.cavalry_package().id(),
-                instances: self.renderer.cavalry_instance_count(),
+                package: self.surface.renderer().cavalry_package().id(),
+                instances: self.surface.renderer().cavalry_instance_count(),
             },
             battle_state: self.battle.state(),
             paused: self.paused,
@@ -466,49 +419,8 @@ impl BrowserSandbox {
     }
 
     pub(crate) fn render(&mut self) -> Result<(), String> {
-        let width = self.canvas.width().max(1);
-        let height = self.canvas.height().max(1);
-        if self.config.width != width || self.config.height != height {
-            self.config.width = width;
-            self.config.height = height;
-            self.surface.configure(&self.device, &self.config);
-        }
         let snapshot = self.snapshot();
-        self.renderer
-            .upload_snapshot(&self.device, &self.queue, &snapshot);
-        match self.surface.get_current_texture() {
-            wgpu::CurrentSurfaceTexture::Success(frame) => {
-                self.present(frame);
-                Ok(())
-            }
-            wgpu::CurrentSurfaceTexture::Suboptimal(frame) => {
-                self.present(frame);
-                self.surface.configure(&self.device, &self.config);
-                Ok(())
-            }
-            wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => Ok(()),
-            wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
-                self.surface.configure(&self.device, &self.config);
-                Ok(())
-            }
-            wgpu::CurrentSurfaceTexture::Validation => {
-                Err("WebGPU rejected the tactical canvas frame as invalid".to_owned())
-            }
-        }
-    }
-
-    fn present(&self, frame: wgpu::SurfaceTexture) {
-        let view = frame
-            .texture
-            .create_view(&wgpu::TextureViewDescriptor::default());
-        let mut encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("Medieval browser tactical frame encoder"),
-            });
-        self.renderer.render(&mut encoder, &view, CLEAR_COLOR);
-        self.queue.submit([encoder.finish()]);
-        self.queue.present(frame);
+        self.surface.draw(&snapshot)
     }
 }
 

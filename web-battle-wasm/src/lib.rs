@@ -13,6 +13,7 @@ mod picking;
 mod sandbox;
 mod speed;
 mod status;
+mod surface;
 
 use muster::{SandboxArmySelection, army_setup_quote};
 use picking::{projected_pixel, validate_viewport};

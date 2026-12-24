@@ -193,6 +193,7 @@ mod tests {
             )
         };
         assert_eq!(order(&battle).kind, "hold");
+        battle.begin_battle().unwrap();
         battle
             .issue_move_order(medieval_core::MovementOrder {
                 unit_id: "attacker-spears".to_owned(),

@@ -298,6 +298,8 @@ pub(crate) fn unit(
 
 #[cfg(test)]
 mod tests {
+    use medieval_core::TacticalBattleState;
+
     use super::*;
 
     #[test]

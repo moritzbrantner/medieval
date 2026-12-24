@@ -28,6 +28,9 @@ jobs:
         run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
       - name: Test
         run: cargo test --locked --workspace
+      # Outside the workspace: it ships as WebAssembly, but its tests run natively.
+      - name: Test the browser battle adapter
+        run: cargo test --manifest-path web-battle-wasm/Cargo.toml
 
   web:
     runs-on: ubuntu-26.04
