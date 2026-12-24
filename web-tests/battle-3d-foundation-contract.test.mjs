@@ -9,11 +9,11 @@ const [camera, scene, terrain, coreTerrain, gpu, shader, browserBattle, controls
   readFile(new URL("../crates/medieval-renderer/src/scene.rs", import.meta.url), "utf8"),
   readFile(new URL("../crates/medieval-renderer/src/terrain.rs", import.meta.url), "utf8"),
   readFile(new URL("../crates/medieval-core/src/terrain.rs", import.meta.url), "utf8"),
-  readRustModule("crates/medieval-renderer/src/gpu.rs"),
+  readRustModule("crates/medieval-renderer/src/gpu.rs", "crates/medieval-renderer/src/gpu/"),
   readFile(new URL("../crates/medieval-renderer/src/battlefield.wgsl", import.meta.url), "utf8"),
   readRustModule("web-battle-wasm/src/"),
   readRustModule("crates/medieval-controls/src/"),
-  readFile(new URL("../src-tauri/src/native_battle/input.rs", import.meta.url), "utf8"),
+  readRustModule("src-tauri/src/native_battle/input.rs", "src-tauri/src/native_battle/input/"),
   readFile(new URL("../docs/BATTLE-ARCHITECTURE.md", import.meta.url), "utf8"),
 ]);
 
