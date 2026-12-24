@@ -14,7 +14,7 @@ const [html, script, bindings, sharedControls, architecture, nativeBattle, nativ
   read("web/battle.html"),
   read("web/battle-sandbox.js"),
   read("web/battle-input-bindings.js"),
-  read("shared/tactical_controls.rs"),
+  read("crates/medieval-controls/src/lib.rs"),
   read("docs/BATTLE-ARCHITECTURE.md"),
   read("src-tauri/src/native_battle.rs"),
   read("src-tauri/src/native_battle/input.rs"),
@@ -76,7 +76,7 @@ test("JavaScript does not gate the simulation clock itself during deployment", (
 });
 
 test("deployment placement and Start battle are shared Rust tactical controls", () => {
-  // shared/tactical_controls.rs is compiled into both web-battle-wasm and
+  // crates/medieval-controls/src/lib.rs is compiled into both web-battle-wasm and
   // src-tauri; deployment intents there are the same semantics on both surfaces.
   assert.match(sharedControls, /"deploySelected"\s*(?:\|[^=]*)?=>/, "shared controls accept deploySelected");
   assert.match(sharedControls, /"startBattle"\s*(?:\|[^=]*)?=>/, "shared controls accept startBattle");

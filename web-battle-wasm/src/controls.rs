@@ -4,7 +4,7 @@ use medieval_core::{BattleSide, TacticalBattle};
 use medieval_renderer::RenderViewState;
 
 mod shared {
-    include!("../../shared/tactical_controls.rs");
+    include!("../../crates/medieval-controls/src/lib.rs");
 
     impl TacticalControls {
         pub(super) fn reconcile_with_battle(&mut self, battle: &TacticalBattle) {

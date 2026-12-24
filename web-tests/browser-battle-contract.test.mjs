@@ -137,8 +137,8 @@ test("terrain combat modifiers stay Rust-owned while browser status only project
 });
 
 test("native and browser runtimes consume one tactical control implementation", () => {
-  assert.match(nativeControls, /include!\("\.\.\/\.\.\/\.\.\/shared\/tactical_controls\.rs"\)/);
-  assert.match(browserControls, /include!\("\.\.\/\.\.\/shared\/tactical_controls\.rs"\)/);
+  assert.match(nativeControls, /include!\("\.\.\/\.\.\/\.\.\/crates\/medieval-controls\/src\/lib\.rs"\)/);
+  assert.match(browserControls, /include!\("\.\.\/\.\.\/crates\/medieval-controls\/src\/lib\.rs"\)/);
 });
 
 test("browser snapshots reconcile autonomous routing before exposing selection", () => {

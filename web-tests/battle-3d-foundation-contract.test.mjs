@@ -10,7 +10,7 @@ const [camera, scene, terrain, coreTerrain, gpu, shader, browserBattle, controls
   readFile(new URL("../crates/medieval-renderer/src/gpu.rs", import.meta.url), "utf8"),
   readFile(new URL("../crates/medieval-renderer/src/battlefield.wgsl", import.meta.url), "utf8"),
   readFile(new URL("../web-battle-wasm/src/lib.rs", import.meta.url), "utf8"),
-  readFile(new URL("../shared/tactical_controls.rs", import.meta.url), "utf8"),
+  readFile(new URL("../crates/medieval-controls/src/lib.rs", import.meta.url), "utf8"),
   readFile(new URL("../src-tauri/src/native_battle/input.rs", import.meta.url), "utf8"),
   readFile(new URL("../docs/BATTLE-ARCHITECTURE.md", import.meta.url), "utf8"),
 ]);

@@ -1,5 +1,5 @@
 //! Acceptance for issue #94: deployment through the shared Rust tactical
-//! controls. `shared/tactical_controls.rs` is compiled verbatim into both the
+//! controls. `crates/medieval-controls/src/lib.rs` is compiled verbatim into both the
 //! browser battle (`web-battle-wasm`) and the desktop battle window
 //! (`src-tauri`), so exercising it here is exercising the semantics both
 //! surfaces share. It is included the same way those crates include it.
@@ -10,7 +10,7 @@
 
 #[allow(dead_code, unused_imports)]
 mod shared {
-    include!("../../../shared/tactical_controls.rs");
+    include!("../../medieval-controls/src/lib.rs");
 }
 
 use medieval_core::{

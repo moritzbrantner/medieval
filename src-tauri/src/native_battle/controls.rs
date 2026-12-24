@@ -1,1 +1,1 @@
-include!("../../../shared/tactical_controls.rs");
+include!("../../../crates/medieval-controls/src/lib.rs");
