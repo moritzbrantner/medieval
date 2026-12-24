@@ -3,13 +3,6 @@
 use medieval_renderer::{BattleRenderSnapshot, GpuBattleRenderer};
 use tauri::Window;
 
-pub(super) const CLEAR_COLOR: wgpu::Color = wgpu::Color {
-    r: 0.055,
-    g: 0.047,
-    b: 0.035,
-    a: 1.0,
-};
-
 pub(super) struct NativeSurfaceRenderer {
     instance: wgpu::Instance,
     surface: wgpu::Surface<'static>,
@@ -157,7 +150,8 @@ impl NativeSurfaceRenderer {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("Medieval tactical frame encoder"),
             });
-        self.renderer.render(&mut encoder, &view, CLEAR_COLOR);
+        self.renderer
+            .render(&mut encoder, &view, GpuBattleRenderer::CLEAR_COLOR);
         self.queue.submit([encoder.finish()]);
         self.queue.present(frame);
     }

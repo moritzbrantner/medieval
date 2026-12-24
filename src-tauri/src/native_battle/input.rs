@@ -639,14 +639,7 @@ mod tests {
             ],
         )
         .unwrap();
-        NativeBattleSession {
-            controls: TacticalControls::new(&battle, BattleSide::Attacker),
-            battle,
-            player_side: BattleSide::Attacker,
-            input: DesktopInputState::default(),
-            last_tick_at: None,
-            tick_remainder: std::time::Duration::ZERO,
-        }
+        NativeBattleSession::for_player(battle)
     }
 
     fn pointer(x: f64, y: f64) -> PointerSample {

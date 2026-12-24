@@ -11,6 +11,9 @@ use medieval_renderer::BattleRenderSnapshot;
 
 use super::input::DesktopInputState;
 
+const PLAYER_SIDE: BattleSide = BattleSide::Attacker;
+const OPPONENT_SIDE: BattleSide = BattleSide::Defender;
+
 pub(super) struct NativeBattleSession {
     pub(super) battle: TacticalBattle,
     pub(super) controls: TacticalControls,
@@ -21,6 +24,18 @@ pub(super) struct NativeBattleSession {
 }
 
 impl NativeBattleSession {
+    /// The player commands [`PLAYER_SIDE`]; the clock starts at the first frame.
+    pub(super) fn for_player(battle: TacticalBattle) -> Self {
+        Self {
+            controls: TacticalControls::new(&battle, PLAYER_SIDE),
+            battle,
+            player_side: PLAYER_SIDE,
+            input: DesktopInputState::default(),
+            last_tick_at: None,
+            tick_remainder: Duration::ZERO,
+        }
+    }
+
     pub(super) fn advance_to(&mut self, now: Instant) {
         let Some(previous) = self.last_tick_at.replace(now) else {
             return;
@@ -41,7 +56,7 @@ impl NativeBattleSession {
         self.tick_remainder -= Duration::from_nanos(u64::from(ticks) * tick_nanos);
         if self.battle.campaign_seed().is_some() {
             self.battle
-                .advance_ticks_against_opponent(ticks, BattleSide::Defender)
+                .advance_ticks_against_opponent(ticks, OPPONENT_SIDE)
                 .expect("core opponent planning uses only valid active units");
         } else {
             self.battle.advance_ticks(ticks);
@@ -83,8 +98,7 @@ pub(super) fn sample_session(location: BattlefieldLocation) -> NativeBattleSessi
     .expect("native renderer sample battle is valid")
     .into_deployment()
     .expect("native renderer sample layout is legally deployed");
-    let player_side = BattleSide::Attacker;
-    let mut controls = TacticalControls::new(&battle, player_side);
+    let mut controls = TacticalControls::new(&battle, PLAYER_SIDE);
     controls
         .apply_request(
             &mut battle.clone(),
@@ -107,12 +121,8 @@ pub(super) fn sample_session(location: BattlefieldLocation) -> NativeBattleSessi
         .expect("sample order preview is valid");
 
     NativeBattleSession {
-        battle,
         controls,
-        player_side,
-        input: DesktopInputState::default(),
-        last_tick_at: None,
-        tick_remainder: Duration::ZERO,
+        ..NativeBattleSession::for_player(battle)
     }
 }
 
@@ -199,14 +209,7 @@ mod tests {
             campaign.pending_tactical_battle_seed().unwrap(),
         )
         .unwrap();
-        let mut session = NativeBattleSession {
-            controls: TacticalControls::new(&battle, BattleSide::Attacker),
-            battle,
-            player_side: BattleSide::Attacker,
-            input: DesktopInputState::default(),
-            last_tick_at: None,
-            tick_remainder: Duration::ZERO,
-        };
+        let mut session = NativeBattleSession::for_player(battle);
         let start = Instant::now();
         session.advance_to(start);
         session.advance_to(start + Duration::from_secs(1));
@@ -249,14 +252,7 @@ mod tests {
             for id in attackers {
                 battle.issue_engagement_order(&id, &target).unwrap();
             }
-            let mut session = NativeBattleSession {
-                controls: TacticalControls::new(&battle, BattleSide::Attacker),
-                battle,
-                player_side: BattleSide::Attacker,
-                input: DesktopInputState::default(),
-                last_tick_at: None,
-                tick_remainder: Duration::ZERO,
-            };
+            let mut session = NativeBattleSession::for_player(battle);
             let start = Instant::now();
             let end = Duration::from_secs(63);
             let mut at = Duration::ZERO;
@@ -286,14 +282,7 @@ mod tests {
             campaign.pending_tactical_battle_seed().unwrap(),
         )
         .unwrap();
-        let session = NativeBattleSession {
-            controls: TacticalControls::new(&battle, BattleSide::Attacker),
-            battle,
-            player_side: BattleSide::Attacker,
-            input: DesktopInputState::default(),
-            last_tick_at: None,
-            tick_remainder: Duration::ZERO,
-        };
+        let session = NativeBattleSession::for_player(battle);
         let snapshot = session.snapshot();
         assert!(
             snapshot.units.iter().any(|unit| unit.unit_kind
@@ -353,21 +342,10 @@ mod tests {
     fn native_campaign_battle_opens_in_a_legal_deployment() {
         let mut campaign = medieval_core::new_campaign();
         campaign.move_army("england-main", "paris").unwrap();
-        let battle = TacticalBattle::from_campaign_seed(
-            FlatBattlefield::new(120_000, 80_000),
-            campaign.pending_tactical_battle_seed().unwrap(),
-        )
-        .unwrap()
-        .into_deployment()
-        .unwrap();
-        let mut session = NativeBattleSession {
-            controls: TacticalControls::new(&battle, BattleSide::Attacker),
-            battle,
-            player_side: BattleSide::Attacker,
-            input: DesktopInputState::default(),
-            last_tick_at: None,
-            tick_remainder: Duration::ZERO,
-        };
+        let battle =
+            TacticalBattle::open_campaign_battle(campaign.pending_tactical_battle_seed().unwrap())
+                .unwrap();
+        let mut session = NativeBattleSession::for_player(battle);
         let start = Instant::now();
         session.advance_to(start);
         session.advance_to(start + Duration::from_secs(1));

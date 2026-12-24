@@ -10,9 +10,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use medieval_controls::{TacticalControlRequest, TacticalControls};
+use medieval_controls::TacticalControlRequest;
 use medieval_core::{
-    BattleSide, BattlefieldLocation, TacticalBattle, TacticalBattleResult, TacticalBattleSeed,
+    BattlefieldLocation, TacticalBattle, TacticalBattleResult, TacticalBattleSeed,
     TacticalBattleState,
 };
 use medieval_renderer::{AudioBudget, BattleAudioFrame};
@@ -24,7 +24,6 @@ mod session;
 mod surface;
 mod window;
 
-use input::DesktopInputState;
 #[cfg(any(target_os = "windows", target_os = "macos"))]
 use input::install_browser_input_listener;
 use session::{NativeBattleSession, sample_session};
@@ -160,19 +159,7 @@ pub async fn open_native_campaign_battle(
     // The campaign battle opens in deployment; the opponent plans its first
     // orders when the player starts it (Enter in the battle window).
     let battle = TacticalBattle::open_campaign_battle(seed).map_err(|error| error.to_string())?;
-    let player_side = BattleSide::Attacker;
-    let controls = TacticalControls::new(&battle, player_side);
-    open_session(
-        &state,
-        NativeBattleSession {
-            battle,
-            controls,
-            player_side,
-            input: DesktopInputState::default(),
-            last_tick_at: None,
-            tick_remainder: Duration::ZERO,
-        },
-    )
+    open_session(&state, NativeBattleSession::for_player(battle))
 }
 
 fn open_session(
