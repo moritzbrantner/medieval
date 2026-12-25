@@ -24,7 +24,8 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: moritzbrantner/3d-lab
-          ref: d983ae38cbb5d2c2a5397965ef5bafcf03380c9e
+          # The revision crates/medieval-renderer/Cargo.toml depends on.
+          ref: faef4d20bc5ddccf20b7d5b64468881668beb6e3
           path: .consumer-tools/3d-lab
           persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
