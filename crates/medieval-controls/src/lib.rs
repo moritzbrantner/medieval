@@ -15,6 +15,10 @@ use medieval_core::{
 use medieval_renderer::{Camera3d, RenderViewState};
 use serde::Deserialize;
 
+mod pointer;
+
+pub use pointer::{PointerModifiers, PointerPosition, project_to_viewport};
+
 const CONTROL_GROUP_COUNT: u8 = 10;
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -647,32 +651,6 @@ impl TacticalControls {
             .collect()
     }
 
-    /// The order a click on open ground gives the selection: an armed attack
-    /// move first, Shift to move and face, otherwise a plain move. Control
-    /// queues the move as a waypoint.
-    #[must_use]
-    pub fn ground_order(
-        &self,
-        destination: BattlePoint,
-        shift: bool,
-        control: bool,
-    ) -> TacticalControlRequest {
-        TacticalControlRequest {
-            kind: if self.attack_move_armed {
-                "attackMoveSelected"
-            } else if shift && !control {
-                "moveAndFaceSelected"
-            } else {
-                "moveSelected"
-            }
-            .to_owned(),
-            queued: Some(control),
-            x_mm: Some(destination.x_mm),
-            y_mm: Some(destination.y_mm),
-            ..TacticalControlRequest::default()
-        }
-    }
-
     #[must_use]
     pub fn render_view(&self, battle: &TacticalBattle) -> RenderViewState {
         let mut view = RenderViewState::fit(battle.battlefield());
@@ -1058,43 +1036,6 @@ mod tests {
         assert_eq!(
             controls.selected_unit_ids().collect::<Vec<_>>(),
             vec!["formed"]
-        );
-    }
-
-    #[test]
-    fn ground_orders_follow_the_armed_attack_move_and_the_modifiers() {
-        let mut battle = sample_battle();
-        let mut controls = TacticalControls::new(&battle, BattleSide::Attacker);
-        let point = BattlePoint::new(40_000, 30_000);
-        for (shift, control, kind) in [
-            (false, false, "moveSelected"),
-            (true, false, "moveAndFaceSelected"),
-            (false, true, "moveSelected"),
-            (true, true, "moveSelected"),
-        ] {
-            let request = controls.ground_order(point, shift, control);
-            assert_eq!(
-                (request.kind.as_str(), request.queued),
-                (kind, Some(control))
-            );
-            assert_eq!((request.x_mm, request.y_mm), (Some(40_000), Some(30_000)));
-        }
-        for request in [
-            TacticalControlRequest {
-                kind: "selectReplace".to_owned(),
-                unit_ids: Some(vec!["attacker-a".to_owned()]),
-                ..TacticalControlRequest::default()
-            },
-            TacticalControlRequest {
-                kind: "armAttackMove".to_owned(),
-                ..TacticalControlRequest::default()
-            },
-        ] {
-            controls.apply_request(&mut battle, request).unwrap();
-        }
-        assert_eq!(
-            controls.ground_order(point, true, false).kind,
-            "attackMoveSelected"
         );
     }
 

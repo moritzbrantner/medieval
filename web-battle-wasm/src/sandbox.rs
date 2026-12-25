@@ -2,7 +2,9 @@
 
 use std::collections::BTreeSet;
 
-use medieval_controls::{TacticalControlRequest, TacticalControls};
+use medieval_controls::{
+    PointerModifiers, PointerPosition, TacticalControlRequest, TacticalControls,
+};
 use medieval_core::{
     BattleSide, BattlefieldLocation, Formation, SIEGE_CAPTURE_MAX_PROGRESS,
     TACTICAL_TICKS_PER_SECOND, TacticalBattle, TacticalBattleState,
@@ -12,7 +14,6 @@ use web_sys::HtmlCanvasElement;
 
 use crate::{
     muster::{SandboxArmySelection, sample_battle},
-    picking::{battlefield_point, pick_unit, validate_viewport},
     speed::SimulationSpeed,
     status::{
         CameraStatus, CavalryStatus, ControlGroupStatus, SandboxStatus, UnitStatus,
@@ -24,11 +25,6 @@ use crate::{
 const MAX_FRAME_DELTA_MS: f64 = 250.0;
 const PLAYER_SIDE: BattleSide = BattleSide::Attacker;
 const OPPONENT_SIDE: BattleSide = BattleSide::Defender;
-
-pub(crate) struct PointerModifiers {
-    pub(crate) shift: bool,
-    pub(crate) control: bool,
-}
 
 pub(crate) struct BrowserSandbox {
     surface: BattleSurface,
@@ -142,86 +138,18 @@ impl BrowserSandbox {
     pub(crate) fn pointer(
         &mut self,
         button: u16,
-        x_px: f64,
-        y_px: f64,
-        width_px: f64,
-        height_px: f64,
+        at: PointerPosition,
         modifiers: PointerModifiers,
     ) -> Result<(), String> {
-        let PointerModifiers { shift, control } = modifiers;
-        validate_viewport(x_px, y_px, width_px, height_px)?;
-        let mut snapshot = self.snapshot();
-        let selected = snapshot.units.iter().any(|unit| unit.selected);
-        let pick_side = if button == 2 {
-            BattleSide::Defender
-        } else {
-            BattleSide::Attacker
+        let request = match button {
+            0 => self.controls.primary_click(&self.battle, at, modifiers),
+            2 => self.controls.secondary_click(&self.battle, at, modifiers),
+            _ => None,
         };
-        snapshot.units.retain(|rendered| {
-            self.battle.units().iter().any(|unit| {
-                unit.id() == rendered.unit_id
-                    && unit.side() == pick_side
-                    && unit.can_receive_orders()
-            })
-        });
-        let picked = pick_unit(&snapshot, x_px, y_px, width_px, height_px);
-        match button {
-            0 => {
-                let selectable = picked.as_deref().and_then(|unit_id| {
-                    self.battle.units().iter().find(|unit| {
-                        unit.id() == unit_id
-                            && unit.side() == BattleSide::Attacker
-                            && unit.can_receive_orders()
-                    })
-                });
-                let request = if let Some(unit) = selectable {
-                    TacticalControlRequest {
-                        kind: if shift {
-                            "selectToggle"
-                        } else {
-                            "selectReplace"
-                        }
-                        .to_owned(),
-                        unit_ids: Some(vec![unit.id().to_owned()]),
-                        ..TacticalControlRequest::default()
-                    }
-                } else {
-                    TacticalControlRequest {
-                        kind: "clearSelection".to_owned(),
-                        ..TacticalControlRequest::default()
-                    }
-                };
-                self.apply_control(request)?;
-            }
-            2 if selected => {
-                let enemy = picked
-                    .as_deref()
-                    .filter(|_| !shift && !control && !self.controls.attack_move_armed())
-                    .and_then(|unit_id| {
-                        self.battle.units().iter().find(|unit| {
-                            unit.id() == unit_id
-                                && unit.side() == BattleSide::Defender
-                                && unit.can_receive_orders()
-                        })
-                    });
-                let request = if let Some(unit) = enemy {
-                    TacticalControlRequest {
-                        kind: "engageSelected".to_owned(),
-                        target_unit_id: Some(unit.id().to_owned()),
-                        ..TacticalControlRequest::default()
-                    }
-                } else if let Some(point) =
-                    battlefield_point(&snapshot, x_px, y_px, width_px, height_px)
-                {
-                    self.controls.ground_order(point, shift, control)
-                } else {
-                    return Ok(());
-                };
-                self.apply_control(request)?;
-            }
-            _ => {}
+        match request {
+            Some(request) => self.apply_control(request),
+            None => Ok(()),
         }
-        Ok(())
     }
 
     pub(crate) fn set_selected_formation(&mut self, kind: &str) -> Result<(), String> {

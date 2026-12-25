@@ -1,8 +1,10 @@
 //! Turns desktop keys and pointer gestures into battle controls.
 
-use medieval_controls::{TacticalControlError, TacticalControlRequest, TacticalControls};
-use medieval_core::{BattlePoint, BattleSide, TacticalBattle};
-use medieval_renderer::BattleRenderSnapshot;
+use medieval_controls::{
+    PointerModifiers, PointerPosition, TacticalControlError, TacticalControlRequest,
+    TacticalControls,
+};
+use medieval_core::TacticalBattle;
 use serde::Deserialize;
 
 mod hooks;
@@ -14,16 +16,6 @@ pub use hooks::install_linux_input;
 
 const CAMERA_ZOOM_FACTOR: f32 = 1.15;
 const DRAG_THRESHOLD_NORMALIZED: f64 = 0.02;
-const CLICK_RADIUS_PX: f64 = 34.0;
-
-#[derive(Copy, Clone, Debug, Default, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct InputModifiers {
-    #[serde(default)]
-    pub shift: bool,
-    #[serde(default)]
-    pub control: bool,
-}
 
 #[cfg(any(target_os = "windows", target_os = "macos", test))]
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -40,7 +32,7 @@ pub enum DesktopInput {
     KeyDown {
         code: String,
         #[serde(flatten)]
-        modifiers: InputModifiers,
+        modifiers: PointerModifiers,
     },
     PointerDown {
         button: PointerButton,
@@ -49,7 +41,7 @@ pub enum DesktopInput {
         width: f64,
         height: f64,
         #[serde(flatten)]
-        modifiers: InputModifiers,
+        modifiers: PointerModifiers,
     },
     PointerUp {
         button: PointerButton,
@@ -58,7 +50,7 @@ pub enum DesktopInput {
         width: f64,
         height: f64,
         #[serde(flatten)]
-        modifiers: InputModifiers,
+        modifiers: PointerModifiers,
     },
     Wheel {
         delta_y: f64,
@@ -73,45 +65,10 @@ pub enum PointerButton {
 }
 
 #[derive(Copy, Clone, Debug, PartialEq)]
-struct PointerSample {
-    x: f64,
-    y: f64,
-    width: f64,
-    height: f64,
-}
-
-impl PointerSample {
-    fn new(x: f64, y: f64, width: f64, height: f64) -> Result<Self, String> {
-        if !x.is_finite()
-            || !y.is_finite()
-            || !width.is_finite()
-            || !height.is_finite()
-            || width <= 0.0
-            || height <= 0.0
-        {
-            return Err(
-                "desktop tactical pointer coordinates must be finite with a positive viewport"
-                    .to_owned(),
-            );
-        }
-        Ok(Self {
-            x: x.clamp(0.0, width),
-            y: y.clamp(0.0, height),
-            width,
-            height,
-        })
-    }
-
-    fn normalized(self) -> (f64, f64) {
-        (self.x / self.width, self.y / self.height)
-    }
-}
-
-#[derive(Copy, Clone, Debug, PartialEq)]
 struct PointerGesture {
     button: PointerButton,
-    start: PointerSample,
-    modifiers: InputModifiers,
+    start: PointerPosition,
+    modifiers: PointerModifiers,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -140,7 +97,6 @@ impl DesktopInputState {
         &mut self,
         battle: &mut TacticalBattle,
         controls: &mut TacticalControls,
-        player_side: BattleSide,
         envelope: BrowserInputEnvelope,
     ) -> Result<InputOutcome, String> {
         if envelope.sequence != self.next_browser_sequence {
@@ -150,14 +106,13 @@ impl DesktopInputState {
             ));
         }
         self.next_browser_sequence = self.next_browser_sequence.saturating_add(1);
-        self.apply(battle, controls, player_side, envelope.input)
+        self.apply(battle, controls, envelope.input)
     }
 
     pub fn apply(
         &mut self,
         battle: &mut TacticalBattle,
         controls: &mut TacticalControls,
-        player_side: BattleSide,
         input: DesktopInput,
     ) -> Result<InputOutcome, String> {
         match input {
@@ -175,7 +130,7 @@ impl DesktopInputState {
                 battle,
                 controls,
                 button,
-                PointerSample::new(x, y, width, height)?,
+                PointerPosition::new(x, y, width, height)?,
                 modifiers,
             ),
             DesktopInput::PointerUp {
@@ -188,9 +143,8 @@ impl DesktopInputState {
             } => self.pointer_up(
                 battle,
                 controls,
-                player_side,
                 button,
-                PointerSample::new(x, y, width, height)?,
+                PointerPosition::new(x, y, width, height)?,
                 modifiers,
             ),
             DesktopInput::Wheel { delta_y } => {
@@ -222,7 +176,7 @@ impl DesktopInputState {
         battle: &mut TacticalBattle,
         controls: &mut TacticalControls,
         code: &str,
-        modifiers: InputModifiers,
+        modifiers: PointerModifiers,
     ) -> Result<InputOutcome, String> {
         if code == "Escape" {
             self.pointer_gesture = None;
@@ -299,12 +253,12 @@ impl DesktopInputState {
         battle: &mut TacticalBattle,
         controls: &mut TacticalControls,
         button: PointerButton,
-        sample: PointerSample,
-        modifiers: InputModifiers,
+        position: PointerPosition,
+        modifiers: PointerModifiers,
     ) -> Result<InputOutcome, String> {
         self.pointer_gesture = Some(PointerGesture {
             button,
-            start: sample,
+            start: position,
             modifiers,
         });
         if button == PointerButton::Secondary {
@@ -325,10 +279,9 @@ impl DesktopInputState {
         &mut self,
         battle: &mut TacticalBattle,
         controls: &mut TacticalControls,
-        player_side: BattleSide,
         button: PointerButton,
-        sample: PointerSample,
-        modifiers: InputModifiers,
+        position: PointerPosition,
+        modifiers: PointerModifiers,
     ) -> Result<InputOutcome, String> {
         let gesture = self.pointer_gesture.take();
         if button == PointerButton::Secondary {
@@ -354,19 +307,16 @@ impl DesktopInputState {
             PointerButton::Primary => self.finish_primary_pointer(
                 battle,
                 controls,
-                player_side,
                 gesture.start,
-                sample,
+                position,
                 effective_modifiers,
             )?,
             PointerButton::Secondary => {
-                self.finish_secondary_pointer(
-                    battle,
-                    controls,
-                    player_side,
-                    sample,
-                    effective_modifiers,
-                )?;
+                if let Some(request) =
+                    controls.secondary_click(battle, position, effective_modifiers)
+                {
+                    apply_control_ignoring_empty_selection(battle, controls, request)?;
+                }
             }
         }
         Ok(InputOutcome::default())
@@ -376,86 +326,22 @@ impl DesktopInputState {
         &mut self,
         battle: &mut TacticalBattle,
         controls: &mut TacticalControls,
-        player_side: BattleSide,
-        start: PointerSample,
-        end: PointerSample,
-        modifiers: InputModifiers,
+        start: PointerPosition,
+        end: PointerPosition,
+        modifiers: PointerModifiers,
     ) -> Result<(), String> {
-        let (start_x, start_y) = start.normalized();
-        let (end_x, end_y) = end.normalized();
-        let dragged =
-            (end_x - start_x).abs().max((end_y - start_y).abs()) >= DRAG_THRESHOLD_NORMALIZED;
-        let kind = selection_kind(modifiers);
-        let unit_ids = if dragged {
-            units_in_viewport_rect(battle, controls, player_side, start, end)
+        let dragged = ((end.x / end.width) - (start.x / start.width))
+            .abs()
+            .max(((end.y / end.height) - (start.y / start.height)).abs())
+            >= DRAG_THRESHOLD_NORMALIZED;
+        let request = if dragged {
+            controls.primary_drag(battle, start, end, modifiers)
         } else {
-            nearest_unit_at_pointer(battle, controls, end, |unit| {
-                unit.side() == player_side && unit.can_receive_orders()
-            })
-            .into_iter()
-            .collect()
+            controls.primary_click(battle, end, modifiers)
         };
-        if unit_ids.is_empty() {
-            if kind == "selectReplace" {
-                apply_control(
-                    battle,
-                    controls,
-                    TacticalControlRequest {
-                        kind: "clearSelection".to_owned(),
-                        ..TacticalControlRequest::default()
-                    },
-                )?;
-            }
-            return Ok(());
-        }
-        apply_control(
-            battle,
-            controls,
-            TacticalControlRequest {
-                kind: kind.to_owned(),
-                unit_ids: Some(unit_ids),
-                ..TacticalControlRequest::default()
-            },
-        )
-    }
-
-    fn finish_secondary_pointer(
-        &mut self,
-        battle: &mut TacticalBattle,
-        controls: &mut TacticalControls,
-        player_side: BattleSide,
-        sample: PointerSample,
-        modifiers: InputModifiers,
-    ) -> Result<(), String> {
-        if let Some(target_unit_id) =
-            (!modifiers.shift && !modifiers.control && !controls.attack_move_armed())
-                .then(|| {
-                    nearest_unit_at_pointer(battle, controls, sample, |unit| {
-                        unit.side() != player_side && !unit.is_destroyed() && !unit.is_escaped()
-                    })
-                })
-                .flatten()
-        {
-            let result = apply_control(
-                battle,
-                controls,
-                TacticalControlRequest {
-                    kind: "engageSelected".to_owned(),
-                    target_unit_id: Some(target_unit_id),
-                    ..TacticalControlRequest::default()
-                },
-            );
-            return match result {
-                Err(error) if error == TacticalControlError::NoUnitsSelected.to_string() => Ok(()),
-                other => other,
-            };
-        }
-        let destination = viewport_to_world(battle, controls, sample)?;
-        let request = controls.ground_order(destination, modifiers.shift, modifiers.control);
-        let result = apply_control(battle, controls, request);
-        match result {
-            Err(error) if error == TacticalControlError::NoUnitsSelected.to_string() => Ok(()),
-            other => other,
+        match request {
+            Some(request) => apply_control(battle, controls, request),
+            None => Ok(()),
         }
     }
 }
@@ -469,16 +355,6 @@ fn pan_request(delta_x_mm: f32, delta_z_mm: f32) -> TacticalControlRequest {
     }
 }
 
-fn selection_kind(modifiers: InputModifiers) -> &'static str {
-    if modifiers.control {
-        "selectToggle"
-    } else if modifiers.shift {
-        "selectAdd"
-    } else {
-        "selectReplace"
-    }
-}
-
 fn digit_from_code(code: &str) -> Option<u8> {
     let suffix = code.strip_prefix("Digit")?;
     if suffix.len() != 1 {
@@ -487,108 +363,6 @@ fn digit_from_code(code: &str) -> Option<u8> {
     suffix.as_bytes()[0]
         .checked_sub(b'0')
         .filter(|digit| *digit <= 9)
-}
-
-fn viewport_to_world(
-    battle: &TacticalBattle,
-    controls: &TacticalControls,
-    sample: PointerSample,
-) -> Result<BattlePoint, String> {
-    controls
-        .render_view(battle)
-        .camera
-        .ground_point_from_viewport_on_terrain(
-            battle.battlefield(),
-            battle.terrain(),
-            sample.x as f32,
-            sample.y as f32,
-            sample.width as f32,
-            sample.height as f32,
-        )
-        .ok_or_else(|| "desktop tactical pointer ray does not intersect the battlefield".to_owned())
-}
-
-fn render_snapshot(battle: &TacticalBattle, controls: &TacticalControls) -> BattleRenderSnapshot {
-    BattleRenderSnapshot::capture(battle, &controls.render_view(battle))
-}
-
-fn nearest_unit_at_pointer<F>(
-    battle: &TacticalBattle,
-    controls: &TacticalControls,
-    sample: PointerSample,
-    mut predicate: F,
-) -> Option<String>
-where
-    F: FnMut(&medieval_core::TacticalUnit) -> bool,
-{
-    let snapshot = render_snapshot(battle, controls);
-    snapshot
-        .units
-        .iter()
-        .filter_map(|rendered| {
-            let unit = battle
-                .units()
-                .iter()
-                .find(|unit| unit.id() == rendered.unit_id)?;
-            if !predicate(unit) {
-                return None;
-            }
-            let [x, y] = snapshot.camera.project_world_point_on_terrain(
-                snapshot.battlefield,
-                snapshot.terrain,
-                rendered.interaction_anchor_mm(),
-                sample.width as f32,
-                sample.height as f32,
-            )?;
-            let dx = f64::from(x) - sample.x;
-            let dy = f64::from(y) - sample.y;
-            let distance_squared = dx * dx + dy * dy;
-            (distance_squared <= CLICK_RADIUS_PX * CLICK_RADIUS_PX)
-                .then_some((distance_squared, rendered.unit_id.as_str()))
-        })
-        .min_by(|left, right| left.0.total_cmp(&right.0).then_with(|| left.1.cmp(right.1)))
-        .map(|(_, unit_id)| unit_id.to_owned())
-}
-
-fn units_in_viewport_rect(
-    battle: &TacticalBattle,
-    controls: &TacticalControls,
-    player_side: BattleSide,
-    first: PointerSample,
-    second: PointerSample,
-) -> Vec<String> {
-    let snapshot = render_snapshot(battle, controls);
-    let min_x = first.x.min(second.x);
-    let max_x = first.x.max(second.x);
-    let min_y = first.y.min(second.y);
-    let max_y = first.y.max(second.y);
-    snapshot
-        .units
-        .iter()
-        .filter(|rendered| {
-            let Some(unit) = battle
-                .units()
-                .iter()
-                .find(|unit| unit.id() == rendered.unit_id)
-            else {
-                return false;
-            };
-            if unit.side() != player_side || !unit.can_receive_orders() {
-                return false;
-            }
-            let Some([x, y]) = snapshot.camera.project_world_point_on_terrain(
-                snapshot.battlefield,
-                snapshot.terrain,
-                rendered.interaction_anchor_mm(),
-                first.width as f32,
-                first.height as f32,
-            ) else {
-                return false;
-            };
-            (min_x..=max_x).contains(&f64::from(x)) && (min_y..=max_y).contains(&f64::from(y))
-        })
-        .map(|unit| unit.unit_id.clone())
-        .collect()
 }
 
 fn apply_control(
@@ -614,7 +388,10 @@ fn apply_control_ignoring_empty_selection(
 
 #[cfg(test)]
 mod tests {
-    use medieval_core::{FlatBattlefield, Formation, TacticalBattleState, TacticalUnit};
+    use medieval_controls::project_to_viewport;
+    use medieval_core::{
+        BattlePoint, BattleSide, FlatBattlefield, Formation, TacticalBattleState, TacticalUnit,
+    };
 
     use super::{super::session::NativeBattleSession, *};
 
@@ -642,31 +419,28 @@ mod tests {
         NativeBattleSession::for_player(battle)
     }
 
-    fn pointer(x: f64, y: f64) -> PointerSample {
-        PointerSample::new(x, y, 1_000.0, 1_000.0).unwrap()
+    fn pointer(x: f64, y: f64) -> PointerPosition {
+        PointerPosition::new(x, y, 1_000.0, 1_000.0).unwrap()
     }
 
-    fn pointer_for_unit(session: &NativeBattleSession, unit_id: &str) -> PointerSample {
-        let snapshot = render_snapshot(&session.battle, &session.controls);
+    fn pointer_for_unit(session: &NativeBattleSession, unit_id: &str) -> PointerPosition {
+        let snapshot = session.snapshot();
         let rendered = snapshot
             .units
             .iter()
             .find(|unit| unit.unit_id == unit_id)
             .unwrap();
-        let [x, y] = snapshot
-            .camera
-            .project_world_point_on_terrain(
-                snapshot.battlefield,
-                snapshot.terrain,
-                rendered.interaction_anchor_mm(),
-                1_000.0,
-                1_000.0,
-            )
-            .unwrap();
-        pointer(f64::from(x), f64::from(y))
+        let [x, y] = project_to_viewport(
+            &snapshot,
+            rendered.interaction_anchor_mm(),
+            1_000.0,
+            1_000.0,
+        )
+        .unwrap();
+        pointer(x, y)
     }
 
-    fn pointer_for_ground(session: &NativeBattleSession, point: BattlePoint) -> PointerSample {
+    fn pointer_for_ground(session: &NativeBattleSession, point: BattlePoint) -> PointerPosition {
         let camera = session.controls.render_view(&session.battle).camera;
         let [x, y] = camera
             .project_ground_point_on_terrain(
@@ -684,7 +458,7 @@ mod tests {
         input: &mut DesktopInputState,
         session: &mut NativeBattleSession,
         button: PointerButton,
-        sample: PointerSample,
+        sample: PointerPosition,
     ) {
         for down in [true, false] {
             let event = if down {
@@ -694,7 +468,7 @@ mod tests {
                     y: sample.y,
                     width: sample.width,
                     height: sample.height,
-                    modifiers: InputModifiers::default(),
+                    modifiers: PointerModifiers::default(),
                 }
             } else {
                 DesktopInput::PointerUp {
@@ -703,16 +477,11 @@ mod tests {
                     y: sample.y,
                     width: sample.width,
                     height: sample.height,
-                    modifiers: InputModifiers::default(),
+                    modifiers: PointerModifiers::default(),
                 }
             };
             input
-                .apply(
-                    &mut session.battle,
-                    &mut session.controls,
-                    session.player_side,
-                    event,
-                )
+                .apply(&mut session.battle, &mut session.controls, event)
                 .unwrap();
         }
     }
@@ -727,10 +496,9 @@ mod tests {
             .apply(
                 &mut session.battle,
                 &mut session.controls,
-                session.player_side,
                 DesktopInput::KeyDown {
                     code: "KeyQ".into(),
-                    modifiers: InputModifiers::default(),
+                    modifiers: PointerModifiers::default(),
                 },
             )
             .unwrap();
@@ -747,9 +515,9 @@ mod tests {
         );
         let sample = pointer_for_ground(&session, BattlePoint::new(22_000, 30_000));
         for down in [true, false] {
-            let modifiers = InputModifiers {
+            let modifiers = PointerModifiers {
                 shift: true,
-                ..InputModifiers::default()
+                ..PointerModifiers::default()
             };
             let event = if down {
                 DesktopInput::PointerDown {
@@ -771,12 +539,7 @@ mod tests {
                 }
             };
             input
-                .apply(
-                    &mut session.battle,
-                    &mut session.controls,
-                    session.player_side,
-                    event,
-                )
+                .apply(&mut session.battle, &mut session.controls, event)
                 .unwrap();
         }
         for _ in 0..100 {
@@ -813,10 +576,9 @@ mod tests {
             .apply(
                 &mut session.battle,
                 &mut session.controls,
-                session.player_side,
                 DesktopInput::KeyDown {
                     code: "KeyF".into(),
-                    modifiers: InputModifiers::default(),
+                    modifiers: PointerModifiers::default(),
                 },
             )
             .unwrap();
@@ -826,9 +588,9 @@ mod tests {
         assert!(!session.controls.attack_move_armed());
         let sample = pointer_for_ground(&session, BattlePoint::new(80_000, 70_000));
         for down in [true, false] {
-            let modifiers = InputModifiers {
+            let modifiers = PointerModifiers {
                 control: true,
-                ..InputModifiers::default()
+                ..PointerModifiers::default()
             };
             let event = if down {
                 DesktopInput::PointerDown {
@@ -850,12 +612,7 @@ mod tests {
                 }
             };
             input
-                .apply(
-                    &mut session.battle,
-                    &mut session.controls,
-                    session.player_side,
-                    event,
-                )
+                .apply(&mut session.battle, &mut session.controls, event)
                 .unwrap();
         }
         let unit = session
@@ -873,10 +630,9 @@ mod tests {
             .apply(
                 &mut session.battle,
                 &mut session.controls,
-                session.player_side,
                 DesktopInput::KeyDown {
                     code: "KeyS".into(),
-                    modifiers: InputModifiers::default(),
+                    modifiers: PointerModifiers::default(),
                 },
             )
             .unwrap();
@@ -892,24 +648,12 @@ mod tests {
     }
 
     #[test]
-    fn viewport_ray_round_trips_fitted_battlefield_space() {
-        let session = session();
-        let point = BattlePoint::new(42_000, 38_000);
-        let sample = pointer_for_ground(&session, point);
-        let round_trip = viewport_to_world(&session.battle, &session.controls, sample).unwrap();
-        let dx = i64::from(round_trip.x_mm) - i64::from(point.x_mm);
-        let dy = i64::from(round_trip.y_mm) - i64::from(point.y_mm);
-        assert!(dx.abs() <= 1);
-        assert!(dy.abs() <= 1);
-    }
-
-    #[test]
     fn click_and_drag_selection_follow_projected_unit_anchors() {
         let mut session = session();
         let mut input = DesktopInputState::default();
         let attacker_a = pointer_for_unit(&session, "attacker-a");
         click(&mut input, &mut session, PointerButton::Primary, attacker_a);
-        let snapshot = render_snapshot(&session.battle, &session.controls);
+        let snapshot = session.snapshot();
         assert!(
             snapshot
                 .units
@@ -921,14 +665,14 @@ mod tests {
 
         let first = pointer_for_unit(&session, "attacker-a");
         let second = pointer_for_unit(&session, "attacker-b");
-        let start = PointerSample::new(
+        let start = PointerPosition::new(
             first.x.min(second.x) - 20.0,
             first.y.min(second.y) - 20.0,
             1_000.0,
             1_000.0,
         )
         .unwrap();
-        let end = PointerSample::new(
+        let end = PointerPosition::new(
             first.x.max(second.x) + 20.0,
             first.y.max(second.y) + 20.0,
             1_000.0,
@@ -939,14 +683,13 @@ mod tests {
             .apply(
                 &mut session.battle,
                 &mut session.controls,
-                session.player_side,
                 DesktopInput::PointerDown {
                     button: PointerButton::Primary,
                     x: start.x,
                     y: start.y,
                     width: start.width,
                     height: start.height,
-                    modifiers: InputModifiers::default(),
+                    modifiers: PointerModifiers::default(),
                 },
             )
             .unwrap();
@@ -954,18 +697,17 @@ mod tests {
             .apply(
                 &mut session.battle,
                 &mut session.controls,
-                session.player_side,
                 DesktopInput::PointerUp {
                     button: PointerButton::Primary,
                     x: end.x,
                     y: end.y,
                     width: end.width,
                     height: end.height,
-                    modifiers: InputModifiers::default(),
+                    modifiers: PointerModifiers::default(),
                 },
             )
             .unwrap();
-        let snapshot = render_snapshot(&session.battle, &session.controls);
+        let snapshot = session.snapshot();
         assert!(
             snapshot
                 .units
@@ -1043,27 +785,17 @@ mod tests {
         let mut input = DesktopInputState::default();
         let enter = || DesktopInput::KeyDown {
             code: "Enter".to_owned(),
-            modifiers: InputModifiers::default(),
+            modifiers: PointerModifiers::default(),
         };
         input
-            .apply(
-                &mut session.battle,
-                &mut session.controls,
-                session.player_side,
-                enter(),
-            )
+            .apply(&mut session.battle, &mut session.controls, enter())
             .unwrap();
         assert_eq!(session.battle.state(), TacticalBattleState::Running);
         assert_eq!(session.battle.tick(), 0);
         let started = session.battle.clone();
         assert!(
             input
-                .apply(
-                    &mut session.battle,
-                    &mut session.controls,
-                    session.player_side,
-                    enter(),
-                )
+                .apply(&mut session.battle, &mut session.controls, enter(),)
                 .is_err(),
             "Rust refuses a second start"
         );
@@ -1079,10 +811,9 @@ mod tests {
             .apply(
                 &mut session.battle,
                 &mut session.controls,
-                session.player_side,
                 DesktopInput::KeyDown {
                     code: "ArrowRight".to_owned(),
-                    modifiers: InputModifiers::default(),
+                    modifiers: PointerModifiers::default(),
                 },
             )
             .unwrap();
@@ -1110,10 +841,9 @@ mod tests {
             .apply(
                 &mut session.battle,
                 &mut session.controls,
-                session.player_side,
                 DesktopInput::KeyDown {
                     code: "Digit1".to_owned(),
-                    modifiers: InputModifiers {
+                    modifiers: PointerModifiers {
                         control: true,
                         shift: false,
                     },
@@ -1134,14 +864,13 @@ mod tests {
             .apply(
                 &mut session.battle,
                 &mut session.controls,
-                session.player_side,
                 DesktopInput::KeyDown {
                     code: "Digit1".to_owned(),
-                    modifiers: InputModifiers::default(),
+                    modifiers: PointerModifiers::default(),
                 },
             )
             .unwrap();
-        let snapshot = render_snapshot(&session.battle, &session.controls);
+        let snapshot = session.snapshot();
         assert!(
             snapshot
                 .units
@@ -1155,10 +884,9 @@ mod tests {
                 .apply(
                     &mut session.battle,
                     &mut session.controls,
-                    session.player_side,
                     DesktopInput::KeyDown {
                         code: "Escape".to_owned(),
-                        modifiers: InputModifiers::default(),
+                        modifiers: PointerModifiers::default(),
                     },
                 )
                 .unwrap()
@@ -1181,17 +909,10 @@ mod tests {
         let NativeBattleSession {
             battle,
             controls,
-            player_side,
             input,
             ..
         } = &mut session;
-        input
-            .apply_browser(battle, controls, *player_side, first)
-            .unwrap();
-        assert!(
-            input
-                .apply_browser(battle, controls, *player_side, skipped)
-                .is_err()
-        );
+        input.apply_browser(battle, controls, first).unwrap();
+        assert!(input.apply_browser(battle, controls, skipped).is_err());
     }
 }

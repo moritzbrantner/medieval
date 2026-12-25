@@ -17,7 +17,6 @@ const OPPONENT_SIDE: BattleSide = BattleSide::Defender;
 pub(super) struct NativeBattleSession {
     pub(super) battle: TacticalBattle,
     pub(super) controls: TacticalControls,
-    pub(super) player_side: BattleSide,
     pub(super) input: DesktopInputState,
     pub(super) last_tick_at: Option<Instant>,
     pub(super) tick_remainder: Duration,
@@ -29,7 +28,6 @@ impl NativeBattleSession {
         Self {
             controls: TacticalControls::new(&battle, PLAYER_SIDE),
             battle,
-            player_side: PLAYER_SIDE,
             input: DesktopInputState::default(),
             last_tick_at: None,
             tick_remainder: Duration::ZERO,
