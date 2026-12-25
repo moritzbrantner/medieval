@@ -15,6 +15,6 @@ A campaign and battle strategy game with a deterministic Rust simulation, for de
 ## Checks
 
 - `cargo fmt --check`, `cargo clippy --locked --workspace --all-targets --all-features -- -D warnings`, `cargo test --locked --workspace`, `node --test web-tests/*.test.mjs`.
-- `web-wasm` and `web-battle-wasm` are outside the workspace. Build them for `wasm32-unknown-unknown` with their own manifests, as `pages.yml` does. The tests of `web-battle-wasm` run natively: `cargo test --manifest-path web-battle-wasm/Cargo.toml`.
+- `web-wasm` and `web-battle-wasm` are outside the workspace. Each has its own `Cargo.lock`; update it when a dependency of a shared crate changes. Build them for `wasm32-unknown-unknown` with their own manifests, as `pages.yml` does. The tests of `web-battle-wasm` run natively: `cargo test --locked --manifest-path web-battle-wasm/Cargo.toml`.
 - Browser: `npm run test:e2e:controls` and `npm run test:e2e:campaign`.
 - Changes to battle work follow `docs/TACTICAL-PERFORMANCE.md`. Its work budgets are part of the contract; timings are only advisory.
