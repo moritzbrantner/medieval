@@ -93,7 +93,7 @@ The browser HUD only renders the Rust sandbox status and forwards input:
 
 - **Battle status** shows the run state, the player and opponent sides (`playerSide` / `opponentSide`: attacker or defender) and, only in a siege, a capture progress bar from `siege.capture.progress` out of `siegeCaptureMaxProgress` (core `SIEGE_CAPTURE_MAX_PROGRESS`). A terminal state with reason `siegeCapture` gets its own text, separate from a defeated force or a withdrawal.
 - **Selected units** shows one card per Rust-selected unit with its kind, soldiers, morale, fatigue, ammunition, formation and current order. The order is derived in Rust from core unit state (`order.kind`: `hold`, `move`, `attackMove`, `engage` with `targetUnitId`, `attackGate`, `withdraw`, `rout`, `destroyed` or `escaped`).
-- **Control groups** are shared `TacticalControls` state and are reported as `controlGroups`. As on desktop, Ctrl+1–9 assigns the selection, 1–9 recalls a group and Shift+1–9 adds it to the selection. Digit 0 stays bound to fit camera in the browser. Each group is a focusable button that recalls it. Resetting the battle clears the groups.
+- **Control groups** are shared `TacticalControls` state and are reported as `controlGroups`. As on desktop, Ctrl+1–9 assigns the selection, 1–9 recalls a group and Shift+1–9 adds it to the selection. A click means the same on both surfaces: a plain click replaces the selection, Shift adds, Ctrl (Command on a Mac) toggles, and a click on nothing clears the selection only without a modifier. `medieval-controls` owns that rule, unit picking and the right-click order in `pointer.rs`. Digit 0 stays bound to fit camera in the browser. Each group is a focusable button that recalls it. Resetting the battle clears the groups.
 - **Presentation density** shows deployment commands first, hides simulation speed and Pause until the battle starts, and puts the longer army roster behind an optional disclosure. This does not change the Rust phase, available commands or faction-scoped data.
 
 ## Deployment phase
@@ -125,7 +125,7 @@ The original tactical preview assumptions have now been removed or contained at 
 | Shader received already-projected 2D positions | WGSL receives world geometry plus the renderer-owned perspective camera basis. |
 | `Camera2d` existed in shared controls | Removed. Semantic controls own a `Camera3d` directly. |
 | Browser used adapter-local affine projection/inverse math | Removed. Visible-unit picking uses `Camera3d::project_world_point`; orders use `ground_point_from_viewport`. |
-| Native input used affine viewport conversion and ground-distance hit radii | Removed. Native click/drag selection uses projected visible anchors; orders use the same viewport-ray terrain intersection. |
+| Native input used affine viewport conversion and ground-distance hit radii | Removed. Native drag selection uses projected visible anchors and a click uses the same formation picking as the browser; orders use the same viewport-ray terrain intersection. |
 | Flat renderer ground had no elevation source | Replaced by the core-owned deterministic `TacticalTerrain::HeightFoundationV1` profile. wgpu geometry, unit elevation, camera targeting, viewport picking, and forest projection consume the same contract; forest cover now also feeds an explicit core movement modifier. |
 | `BattlePoint` has two ground axes | Kept. It is deterministic ground-domain state, not a 2D rendering commitment. |
 

@@ -17,7 +17,7 @@ use super::{
     InputOutcome,
 };
 #[cfg(target_os = "linux")]
-use super::{DesktopInput, InputModifiers, PointerButton};
+use super::{DesktopInput, PointerButton, PointerModifiers};
 
 #[cfg(any(target_os = "windows", target_os = "macos"))]
 pub const BROWSER_INPUT_EVENT: &str = "medieval:tactical-input";
@@ -43,11 +43,10 @@ pub fn install_browser_input_listener(
             let NativeBattleSession {
                 battle,
                 controls,
-                player_side,
                 input,
                 ..
             } = &mut *session;
-            input.apply_browser(battle, controls, *player_side, envelope)
+            input.apply_browser(battle, controls, envelope)
         })();
         match result {
             Ok(InputOutcome {
@@ -238,8 +237,8 @@ pub fn install_linux_input(
         Propagation::Stop
     });
 
-    fn modifiers_from_gdk(state: ModifierType) -> InputModifiers {
-        InputModifiers {
+    fn modifiers_from_gdk(state: ModifierType) -> PointerModifiers {
+        PointerModifiers {
             shift: state.contains(ModifierType::SHIFT_MASK),
             control: state.contains(ModifierType::CONTROL_MASK),
         }
@@ -259,11 +258,10 @@ fn apply_shared_input(
     let NativeBattleSession {
         battle,
         controls,
-        player_side,
         input: state,
         ..
     } = &mut *session;
-    state.apply(battle, controls, *player_side, input)
+    state.apply(battle, controls, input)
 }
 
 #[cfg(target_os = "linux")]

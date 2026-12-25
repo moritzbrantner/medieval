@@ -629,7 +629,7 @@ canvas.addEventListener("pointerdown", (event) => {
         rect.width,
         rect.height,
         event.shiftKey,
-        event.ctrlKey,
+        event.ctrlKey || event.metaKey,
       ),
     );
   } catch (error) {

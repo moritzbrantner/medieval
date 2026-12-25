@@ -2,22 +2,22 @@
 
 use std::cell::RefCell;
 
-use medieval_controls::TacticalControlRequest;
+use medieval_controls::{
+    PointerModifiers, PointerPosition, TacticalControlRequest, project_to_viewport,
+};
 use medieval_core::{BattlePoint, BattlefieldLocation};
 use medieval_renderer::{AtmospherePackage, AudioBudget, BattleAudioFrame};
 use wasm_bindgen::{JsCast, prelude::*};
 use web_sys::HtmlCanvasElement;
 
 mod muster;
-mod picking;
 mod sandbox;
 mod speed;
 mod status;
 mod surface;
 
 use muster::{SandboxArmySelection, army_setup_quote};
-use picking::{projected_pixel, validate_viewport};
-use sandbox::{BrowserSandbox, PointerModifiers};
+use sandbox::BrowserSandbox;
 use speed::SimulationSpeed;
 use status::ViewportPoint;
 
@@ -164,10 +164,7 @@ pub fn battle_sandbox_pointer(
     with_sandbox(|sandbox| {
         sandbox.pointer(
             button,
-            x_px,
-            y_px,
-            width_px,
-            height_px,
+            PointerPosition::new(x_px, y_px, width_px, height_px)?,
             PointerModifiers { shift, control },
         )?;
         sandbox.status_json()
@@ -181,15 +178,15 @@ pub fn battle_sandbox_unit_viewport(
     height_px: f64,
 ) -> Result<String, JsValue> {
     with_sandbox(|sandbox| {
-        validate_viewport(0.0, 0.0, width_px, height_px)?;
+        PointerPosition::new(0.0, 0.0, width_px, height_px)?;
         let snapshot = sandbox.snapshot();
         let unit = snapshot
             .units
             .iter()
             .find(|unit| unit.unit_id == unit_id)
             .ok_or_else(|| format!("unit {unit_id} is not visible"))?;
-        let (x_px, y_px) =
-            projected_pixel(&snapshot, unit.interaction_anchor_mm(), width_px, height_px)
+        let [x_px, y_px] =
+            project_to_viewport(&snapshot, unit.interaction_anchor_mm(), width_px, height_px)
                 .ok_or_else(|| format!("unit {unit_id} does not project into the viewport"))?;
         serde_json::to_string(&ViewportPoint { x_px, y_px }).map_err(|error| error.to_string())
     })
@@ -203,7 +200,7 @@ pub fn battle_sandbox_ground_viewport(
     height_px: f64,
 ) -> Result<String, JsValue> {
     with_sandbox(|sandbox| {
-        validate_viewport(0.0, 0.0, width_px, height_px)?;
+        PointerPosition::new(0.0, 0.0, width_px, height_px)?;
         let snapshot = sandbox.snapshot();
         if x_mm > snapshot.battlefield.width_mm || y_mm > snapshot.battlefield.depth_mm {
             return Err("projected ground point must be inside the battlefield".to_owned());
