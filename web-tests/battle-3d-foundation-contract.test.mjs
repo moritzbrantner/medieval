@@ -81,17 +81,18 @@ test("the production renderer consumes the same aspect-safe perspective basis wi
   assert.doesNotMatch(shader, /center_zoom_elevation|elevation_lift/);
 });
 
-test("browser and native input use renderer-owned perspective geometry", () => {
-  assert.match(browserBattle, /unit\.interaction_anchor_mm\(\)/);
-  assert.match(browserBattle, /snapshot\.camera\.project_world_point_on_terrain\(/);
-  assert.match(browserBattle, /snapshot\.camera\.ground_point_from_viewport_on_terrain\(/);
-  assert.doesNotMatch(browserBattle, /fn sanitized_zoom\(|half_width.*clip_x/s);
+test("browser and native input share one pointer module on renderer-owned geometry", () => {
+  assert.match(controls, /\.project_world_point_on_terrain\(/);
+  assert.match(controls, /\.ground_point_from_viewport_on_terrain\(/);
+  assert.match(controls, /\.interaction_anchor_mm\(\)/);
 
-  assert.match(nativeInput, /nearest_unit_at_pointer/);
-  assert.match(nativeInput, /project_world_point_on_terrain\(/);
-  assert.match(nativeInput, /ground_point_from_viewport_on_terrain\(/);
-  assert.match(nativeInput, /units_in_viewport_rect/);
-  assert.doesNotMatch(nativeInput, /CLICK_RADIUS_FRACTION|MIN_CLICK_RADIUS_MM|MAX_CLICK_RADIUS_MM/);
+  for (const input of [browserBattle, nativeInput]) {
+    assert.match(input, /\.primary_click\(/);
+    assert.match(input, /\.secondary_click\(/);
+    assert.doesNotMatch(input, /project_world_point_on_terrain|ground_point_from_viewport_on_terrain/);
+    assert.doesNotMatch(input, /fn sanitized_zoom\(|half_width.*clip_x/s);
+    assert.doesNotMatch(input, /CLICK_RADIUS_FRACTION|MIN_CLICK_RADIUS_MM|MAX_CLICK_RADIUS_MM/);
+  }
 });
 
 test("the architecture records perspective and terrain convergence rather than compatibility debt", () => {

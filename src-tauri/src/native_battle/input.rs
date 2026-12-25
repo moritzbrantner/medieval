@@ -388,6 +388,7 @@ fn apply_control_ignoring_empty_selection(
 
 #[cfg(test)]
 mod tests {
+    use medieval_controls::project_to_viewport;
     use medieval_core::{
         BattlePoint, BattleSide, FlatBattlefield, Formation, TacticalBattleState, TacticalUnit,
     };
@@ -429,17 +430,14 @@ mod tests {
             .iter()
             .find(|unit| unit.unit_id == unit_id)
             .unwrap();
-        let [x, y] = snapshot
-            .camera
-            .project_world_point_on_terrain(
-                snapshot.battlefield,
-                snapshot.terrain,
-                rendered.interaction_anchor_mm(),
-                1_000.0,
-                1_000.0,
-            )
-            .unwrap();
-        pointer(f64::from(x), f64::from(y))
+        let [x, y] = project_to_viewport(
+            &snapshot,
+            rendered.interaction_anchor_mm(),
+            1_000.0,
+            1_000.0,
+        )
+        .unwrap();
+        pointer(x, y)
     }
 
     fn pointer_for_ground(session: &NativeBattleSession, point: BattlePoint) -> PointerPosition {
