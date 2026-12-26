@@ -33,7 +33,7 @@ jobs:
         uses: moritzbrantner/reusable-workflows/.github/actions/install-verified-wasm-cli@f17cd13868ab7d956b9e8a9afae926a84b368d0d
         with:
           tool: wasm-bindgen
-          version: "0.2.130"
+          version: "0.2.131"
       - name: Stage Pages artifact
         run: |
           mkdir -p web/pkg
