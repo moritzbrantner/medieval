@@ -18,6 +18,23 @@ The current shipping and acceptance target is desktop. Android/iOS packaging, mo
 
 The succession crisis is implemented; targeted espionage is approved intent and not implemented yet. Keep core authority and seeded deterministic resolution.
 
+## Turn summary and notifications
+
+Carried over from [#134](https://github.com/moritzbrantner/medieval/issues/134); the work continues in [#155](https://github.com/moritzbrantner/medieval/issues/155).
+
+Owner decisions (2026-10-12):
+
+- **Foreign battles — choice B:** when two other factions fight, a faction receives **one concise battle notification** only if it **observed the battle province at the authoritative result event** through ordinary one-hop scouting. The notification may name the location, both factions, the outcome and the turn. It never discloses exact troops, per-unit counts, casualties or survivors, private battle logs or unrelated orders. Eligibility is fixed when the event occurs, not when a player later reads the summary or scouts the province. Humans and AI use the same faction-scoped projection from `medieval-core`.
+- **Diplomatic status — choice A:** every faction can read the current committed war, peace or alliance relation between all factions; unaccepted proposals and confidential terms stay private. Public status does **not** by itself choose an automatic global feed of diplomatic changes; that would need its own decision.
+
+Acceptance recorded in the issue (not a separate owner decision):
+
+- Summarize battles, construction, recruitment, diplomacy, finances, sieges, rebellions, and other meaningful completed events.
+- Notifications reference stable campaign entities where possible.
+- Group repetitive events to avoid noise.
+- Preserve the raw deterministic event/history data separately where useful for debugging.
+- The UI prioritizes items that require a player decision.
+
 ## Ownership boundaries
 
 - **`medieval-core` owns truth:** campaign state, adjacency, movement legality, economy, recruitment rules, combat resolution, AI decisions, seeded randomness, victory conditions, serialization versions, and future tactical simulation state.
@@ -148,6 +165,28 @@ See [`ONLINE-BATTLE.md`](ONLINE-BATTLE.md) for the full contract.
 ## Later campaign depth
 
 Buildings, commanders with traits, the faction court, and diplomacy are in place. Add further depth incrementally: more factions and provinces, agents, religion, rebellions, naval transport, historical events, and larger campaign maps.
+
+### Campaign events and one expedition objective
+
+Proposed in [#139](https://github.com/moritzbrantner/medieval/issues/139), not a recorded owner decision; strategic event content is tracked in [#172](https://github.com/moritzbrantner/medieval/issues/172). The aim is campaign variation from explicit content definitions rather than hard-coded historical scripts:
+
+- A data-driven, versioned contract for defining and executing events, with explicit deterministic triggers, choices, effects, and provenance.
+- One expedition/crusade-style objective that runs over several turns and uses the existing faction, geography, diplomacy, and army systems.
+- The UI renders choices and effects but does not execute arbitrary scripts.
+- Validation rejects unknown entity references and unsupported effects.
+
+## V1 release gate
+
+The acceptance boundary for calling Medieval a full v1 game, carried over from [#175](https://github.com/moritzbrantner/medieval/issues/175). [#176](https://github.com/moritzbrantner/medieval/issues/176) tracks the way there and names this as its final gate.
+
+- A new player can install and launch, complete onboarding, start a final campaign, manage economy, buildings, recruitment, diplomacy and characters, fight or auto-resolve field battles and sieges, save and reload, and reach a campaign win or loss.
+- Tactical battles use the production Rust/`wgpu` renderer and the authoritative deterministic core.
+- Representative historical saves and replays migrate and play correctly.
+- Accessibility, settings and input binding flows are functional.
+- Large-campaign and battle performance evidence meets documented budgets on representative desktop hardware, or in CI where measurable.
+- Linux, Windows and macOS packaging smoke remains healthy.
+- Critical product failures have actionable recovery paths.
+- Online Battle may ship as an additional mode but is not required to make campaign v1 complete.
 
 ## Deferred mobile track
 
