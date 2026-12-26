@@ -23,7 +23,7 @@ use medieval_core::{
 use serde::Serialize;
 
 use crate::{
-    BattleRenderSnapshot, PrecipitationKind, RenderUnitInstance,
+    BattleMusic, BattleRenderSnapshot, PrecipitationKind, RenderUnitInstance,
     terrain::terrain_height_mm,
     vfx::{is_moving, melee_partner},
 };
@@ -53,8 +53,9 @@ const RAIN_GAIN: f32 = 0.6;
 const ID_MASK: u64 = (1 << 53) - 1;
 
 /// Volume categories a player can set independently, beneath the master
-/// volume. `Music` and `Interface` are reserved for the music and UI layers;
-/// the battlefield layer plays `Ambience` and `Effects`.
+/// volume. The battlefield layer plays `Ambience` and `Effects`, the music
+/// player follows [`BattleAudioFrame::music`] on `Music`, and `Interface` is
+/// reserved for UI sounds.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum AudioCategory {
@@ -163,6 +164,9 @@ pub struct BattleAudioFrame {
     pub voices: Vec<AudioVoice>,
     /// Voices the budget left out.
     pub dropped_voices: u32,
+    /// Music intensity the battle state implies; the player decides when and
+    /// how to follow it.
+    pub music: BattleMusic,
 }
 
 struct Listener {
@@ -232,6 +236,7 @@ impl BattleAudioFrame {
             tick: snapshot.tick,
             dropped_voices: (before - quiet - kept_loops - kept_shots) as u32,
             voices,
+            music: BattleMusic::derive(snapshot),
         }
     }
 }

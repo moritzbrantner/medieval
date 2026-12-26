@@ -33,6 +33,7 @@ const lineFormationButton = document.querySelector("#line-formation");
 const columnFormationButton = document.querySelector("#column-formation");
 const fitButton = document.querySelector("#fit-camera");
 const soundButton = document.querySelector("#battle-sound");
+const musicButton = document.querySelector("#battle-music");
 const resetButton = document.querySelector("#reset-battle");
 const armySetup = document.querySelector("#army-setup");
 const battleStage = document.querySelector("#battle-stage");
@@ -78,6 +79,11 @@ soundButton.addEventListener("click", () => {
   battleAudio.setMuted(!battleAudio.muted);
   soundButton.setAttribute("aria-pressed", String(!battleAudio.muted));
   soundButton.textContent = battleAudio.muted ? "Sound off" : "Sound on";
+});
+musicButton.addEventListener("click", () => {
+  battleAudio.setMusicEnabled(!battleAudio.musicEnabled);
+  musicButton.setAttribute("aria-pressed", String(battleAudio.musicEnabled));
+  musicButton.textContent = battleAudio.musicEnabled ? "Music on" : "Music off";
 });
 const controlsE2E = new URLSearchParams(window.location.search).has("e2e-controls");
 let animationActive = false;
