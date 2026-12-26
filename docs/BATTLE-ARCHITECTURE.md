@@ -388,9 +388,9 @@ deals its profile's gate damage: 100 for a palisade (one unit breaches it in
 Integrity only falls, and on the pulse it reaches zero the gate becomes
 `SiegeGateState::Destroyed`, which is traversable through the existing siege
 pathing contract (`is_passable_at`, `movement_waypoint`); every gate-attack
-order then ends. The opponent planner gives an attacking unit whose nearest
-enemy is behind a closed gate the same order; defenders never target their own
-gate. The renderer keeps projecting `gate_traversable`, and the HUD shows the
+order then ends. The opponent planner uses the same order (see [Siege opponent
+AI](#siege-opponent-ai)); defenders never target their own gate. The renderer
+keeps projecting `gate_traversable`, and the HUD shows the
 order as `attackGate`.
 
 ## Siege walls and towers
@@ -482,8 +482,8 @@ it needs no stored state. `TacticalBattle::siege_ladders()` returns the
 `None` outside a siege. Placed ladders serialize as `siegeLadders` and a pending
 order as the unit's `ladderOrder`, both omitted while empty, so battles without
 ladders keep the exact pre-ladder document. Presentation never reads the climb
-time rule; ladder drawing in 3D and opponent-AI ladder use (#128) are
-follow-ups, and withdrawal still needs a traversable gate.
+time rule; ladder drawing in 3D is a follow-up (the opponent places and climbs
+ladders since #128), and withdrawal still needs a traversable gate.
 
 ## Siege engines
 
@@ -565,7 +565,8 @@ engines from field battles. The renderer copies the read model into
 ammunition, last_shot_tick }`) and draws a wooden body per engine and a raised
 catapult arm for a moment after `last_shot_tick`; presentation never reads the
 range, reload, ammunition or damage rules. Tower integrity, engine destruction
-by enemy fire, opponent-AI engine use and the browser setup UI are out of scope.
+by enemy fire and the browser setup UI are out of scope; the opponent crews
+engines since #128.
 
 ## Staged siege objectives
 
@@ -633,7 +634,8 @@ fortification level maps to it (`for_fortification_level` still returns only
 palisade or stone walls), so sandbox and campaign offerings are unchanged; it is
 reachable through `deploy_siege_with_profile` and saved battles. Mapping a
 campaign fortification level to it, a browser profile selector with a
-Playwright journey, and opponent-AI objective planning are follow-ups.
+Playwright journey are follow-ups; the opponent plans around the active
+objective since #128.
 
 **Decisions on the points #127 left open.**
 
@@ -646,13 +648,48 @@ Playwright journey, and opponent-AI objective planning are follow-ups.
   it never finishes the battle.
 - *Legacy fields:* `capturePoint` is the keep, `capture` mirrors the active
   objective; neither decides victory for a staged profile.
-- *Opponent AI:* unchanged; it does not plan around objectives yet.
+- *Opponent AI:* since #128 both sides plan around the active objective.
 - *Campaign mapping:* none; fortification levels still map to palisade and
   stone walls only.
 - *`SiegeProfile::ALL`:* `StagedKeepV1` is not in it.
 - *Browser selector and Playwright journey:* not added; the HUD list appears
   only for a siege with more than one objective, so current journeys are
   unchanged.
+
+## Siege opponent AI
+
+`TacticalBattle::plan_opponent_orders(side)` (in `tactical/opponent.rs`)
+plays a siege from either side through the ordinary orders a player issues
+(`issue_gate_attack_order`, `issue_ram_order`, `issue_ladder_order`,
+`issue_siege_engine_fire_order`, `issue_move_order`,
+`issue_engagement_order`), so core legality applies unchanged. It reads the
+battle at the start of planning only, breaks ties by unit id (the plan does not
+depend on storage order) and leaves a unit alone when it already holds the
+chosen order. The adapters replan once per second, so a destroyed gate, a placed
+ladder or a captured staged objective changes the plan at the next replan.
+
+- **Attacker.** A loaded catapult fires at the closed gate when in range, else
+  at the nearest formed enemy in range, else (gate closed) moves to the middle
+  of its range band straight out from the gate. A ram crew rams the closed gate.
+  Ranged units engage their nearest enemy. Melee units inside (gate open or
+  destroyed, or on or past the wall) engage the nearest defender contesting the
+  active objective, else move onto it. Outside a closed gate a melee unit
+  takes the shortest approach: an existing ladder, its own ladder (the wall
+  point nearest its row, sampled every metre, whose foot is open ground: the
+  mountain-pass river bank is not), or the gate; mounted units always take the
+  gate, and ties go to the gate.
+- **Defender.** Ranged units engage the nearest attacker inside the walls,
+  else the nearest attacker in range, else hold (they do not walk out of the
+  gate). Melee units fill posts in priority order, each taken by the nearest
+  free unit: every attacker inside the walls, every placed ladder's top, the
+  inner gate once the gate is opened, breached, damaged or under assault, and
+  the active objective. Remaining units engage the nearest intruder, else hold
+  the inner gate while it is open or destroyed, else the active objective.
+
+Outside a siege the planner is unchanged: every formed unit engages its nearest
+active enemy. `tests/siege_opponent.rs` covers closed-gate, ladder, river-bank,
+breached-gate, contested-objective and staged-objective fixtures plus a
+deterministic AI-against-AI siege that finishes.
 
 ## Finite missile ammunition
 
