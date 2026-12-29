@@ -73,9 +73,13 @@ test("weather and lighting profiles are presentation-only and selectable per sce
   const canvas = page.locator("#battle-canvas");
   for (const profile of ["clear", "overcast", "rain", "dawn", "dusk"]) {
     await page.locator("#battle-atmosphere").selectOption(profile);
-    await expect.poll(async () => (await status()).atmosphere.profileId).toBe(profile);
+    // The battlefield's own default can be the chosen profile: only the override shows that the
+    // choice has arrived.
+    await expect.poll(async () => {
+      const { atmosphere, atmosphereOverridden } = await status();
+      return [atmosphere.profileId, atmosphereOverridden];
+    }).toEqual([profile, true]);
     const after = await status();
-    expect(after.atmosphereOverridden).toBe(true);
     expect(after.atmosphere.precipitationStreaks).toBe(profile === "rain" ? 900 : 0);
     // Weather never touches battle truth.
     expect(after.tick).toBe(before.tick);

@@ -183,8 +183,8 @@ mod tests {
         assert!(arm_turn(SWING_TICKS) < UPRIGHT);
         assert!((arm_turn(SWING_TICKS - 0.01) - arm_turn(SWING_TICKS)).abs() < 0.05);
         assert!((arm_turn(WOUND_TICKS - 0.01) - COCKED).abs() < 0.05);
-        // Core lets five seconds pass between two shots.
-        assert!(WOUND_TICKS < PULSE_TICKS * medieval_core::CATAPULT_RELOAD_PULSES as f32);
+        // Shots are five seconds apart at the closest (docs/BATTLE-ARCHITECTURE.md, siege engines).
+        assert!(WOUND_TICKS < PULSE_TICKS * 5.0);
     }
 
     #[test]
