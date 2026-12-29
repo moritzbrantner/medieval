@@ -5,8 +5,8 @@ use std::collections::HashMap;
 
 use bytemuck::{Pod, Zeroable};
 use glam::Mat4;
-use wgpu::util::DeviceExt;
 
+use super::filled_buffer;
 use crate::art::{Art, Image, Material, ModelVertex, Nodes, Part, Texels};
 
 #[repr(C)]
@@ -275,7 +275,7 @@ impl ModelLibrary {
         for (name, nodes) in super::shapes::all() {
             library.add(&name, &nodes, |_| 0);
         }
-        library.upload(device);
+        library.upload(device, queue);
         library
     }
 
@@ -304,7 +304,7 @@ impl ModelLibrary {
             // Material 0 is the plain one.
             self.add(&name, &nodes, |material| material + 1);
         }
-        self.upload(device);
+        self.upload(device, queue);
         Ok(())
     }
 
@@ -342,11 +342,13 @@ impl ModelLibrary {
             ],
             tint: [treatment.tint[0], treatment.tint[1], treatment.tint[2], 1.0],
         };
-        let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("Medieval kit material"),
-            contents: bytemuck::bytes_of(&uniform),
-            usage: wgpu::BufferUsages::UNIFORM,
-        });
+        let uniform = filled_buffer(
+            device,
+            queue,
+            "Medieval kit material",
+            bytemuck::bytes_of(&uniform),
+            wgpu::BufferUsages::UNIFORM,
+        );
         let texture = |binding, view| wgpu::BindGroupEntry {
             binding,
             resource: wgpu::BindingResource::TextureView(view),
@@ -393,15 +395,9 @@ impl ModelLibrary {
         }
     }
 
-    fn upload(&mut self, device: &wgpu::Device) {
-        let buffer = |label, contents, usage| {
-            Some(
-                device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some(label),
-                    contents,
-                    usage,
-                }),
-            )
+    fn upload(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
+        let buffer = |label, contents: &[u8], usage| {
+            Some(filled_buffer(device, queue, label, contents, usage))
         };
         self.vertex_buffer = buffer(
             "Medieval kit vertices",

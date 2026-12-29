@@ -130,6 +130,25 @@ struct Targets {
     color: Option<wgpu::TextureView>,
 }
 
+/// A filled buffer, written through the queue: browsers refuse buffers that are mapped at creation
+/// when memory is short, and art and battlefields change while a battle runs.
+fn filled_buffer(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    label: &str,
+    contents: &[u8],
+    usage: wgpu::BufferUsages,
+) -> wgpu::Buffer {
+    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some(label),
+        size: contents.len() as wgpu::BufferAddress,
+        usage: usage | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    queue.write_buffer(&buffer, 0, contents);
+    buffer
+}
+
 /// A vertex buffer that grows with what it holds.
 struct Stream {
     label: &'static str,

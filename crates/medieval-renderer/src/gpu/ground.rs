@@ -3,7 +3,10 @@
 use medieval_core::{FlatBattlefield, TacticalTerrain};
 use wgpu::util::DeviceExt;
 
-use super::models::{repeating_sampler, upload_layers};
+use super::{
+    filled_buffer,
+    models::{repeating_sampler, upload_layers},
+};
 use crate::{
     TerrainMesh,
     art::Art,
@@ -33,18 +36,7 @@ impl Mesh {
         vertices: &[u8],
         indices: &[u32],
     ) -> Self {
-        // Written through the queue: browsers limit buffers that are mapped at creation, and a
-        // player may change the battlefield often.
-        let buffer = |contents: &[u8], usage| {
-            let buffer = device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some(label),
-                size: contents.len() as wgpu::BufferAddress,
-                usage: usage | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            });
-            queue.write_buffer(&buffer, 0, contents);
-            buffer
-        };
+        let buffer = |contents: &[u8], usage| filled_buffer(device, queue, label, contents, usage);
         Self {
             vertices: buffer(vertices, wgpu::BufferUsages::VERTEX),
             indices: buffer(bytemuck::cast_slice(indices), wgpu::BufferUsages::INDEX),
