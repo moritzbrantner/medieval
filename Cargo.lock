@@ -3491,7 +3491,7 @@ dependencies = [
 [[package]]
 name = "three-d-animation"
 version = "0.1.0"
-source = "git+https://github.com/moritzbrantner/3d-lab?rev=faef4d20bc5ddccf20b7d5b64468881668beb6e3#faef4d20bc5ddccf20b7d5b64468881668beb6e3"
+source = "git+https://github.com/moritzbrantner/3d-lab?rev=90dd0f8614b1bd16afee29dc33cc8ea37d039b21#90dd0f8614b1bd16afee29dc33cc8ea37d039b21"
 dependencies = [
  "three-d-core",
 ]
@@ -3499,7 +3499,7 @@ dependencies = [
 [[package]]
 name = "three-d-assets"
 version = "0.1.0"
-source = "git+https://github.com/moritzbrantner/3d-lab?rev=faef4d20bc5ddccf20b7d5b64468881668beb6e3#faef4d20bc5ddccf20b7d5b64468881668beb6e3"
+source = "git+https://github.com/moritzbrantner/3d-lab?rev=90dd0f8614b1bd16afee29dc33cc8ea37d039b21#90dd0f8614b1bd16afee29dc33cc8ea37d039b21"
 dependencies = [
  "three-d-animation",
  "three-d-core",
@@ -3508,12 +3508,12 @@ dependencies = [
 [[package]]
 name = "three-d-core"
 version = "0.1.0"
-source = "git+https://github.com/moritzbrantner/3d-lab?rev=faef4d20bc5ddccf20b7d5b64468881668beb6e3#faef4d20bc5ddccf20b7d5b64468881668beb6e3"
+source = "git+https://github.com/moritzbrantner/3d-lab?rev=90dd0f8614b1bd16afee29dc33cc8ea37d039b21#90dd0f8614b1bd16afee29dc33cc8ea37d039b21"
 
 [[package]]
 name = "three-d-formats"
 version = "0.1.0"
-source = "git+https://github.com/moritzbrantner/3d-lab?rev=faef4d20bc5ddccf20b7d5b64468881668beb6e3#faef4d20bc5ddccf20b7d5b64468881668beb6e3"
+source = "git+https://github.com/moritzbrantner/3d-lab?rev=90dd0f8614b1bd16afee29dc33cc8ea37d039b21#90dd0f8614b1bd16afee29dc33cc8ea37d039b21"
 dependencies = [
  "base64 0.23.1",
  "gltf",
@@ -3527,7 +3527,7 @@ dependencies = [
 [[package]]
 name = "three-d-rigged-assets"
 version = "0.1.0"
-source = "git+https://github.com/moritzbrantner/3d-lab?rev=faef4d20bc5ddccf20b7d5b64468881668beb6e3#faef4d20bc5ddccf20b7d5b64468881668beb6e3"
+source = "git+https://github.com/moritzbrantner/3d-lab?rev=90dd0f8614b1bd16afee29dc33cc8ea37d039b21#90dd0f8614b1bd16afee29dc33cc8ea37d039b21"
 dependencies = [
  "three-d-animation",
  "three-d-core",
