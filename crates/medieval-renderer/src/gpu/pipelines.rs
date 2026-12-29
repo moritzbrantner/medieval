@@ -1,12 +1,12 @@
 //! Render pipelines and the vertex layouts the shaders expect.
 
 use super::{
-    character::GpuCharacterInstance,
     models::{GpuModelVertex, ModelInstance},
     shadow::SHADOW_FORMAT,
+    soldiers::GpuFigureVertex,
     world_instance::GpuWorldInstance,
 };
-use crate::{TerrainVertex, WaterVertex, character_assets::CharacterVertex, marks::MarkVertex};
+use crate::{TerrainVertex, WaterVertex, crowd::SoldierInstance, marks::MarkVertex};
 
 pub(super) const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth24Plus;
 
@@ -52,16 +52,17 @@ const MODEL_BUFFERS: [Option<wgpu::VertexBufferLayout<'static>>; 2] = [
         ],
     ),
 ];
-const CHARACTER_BUFFERS: [Option<wgpu::VertexBufferLayout<'static>>; 2] = [
-    layout::<CharacterVertex>(
+const SOLDIER_BUFFERS: [Option<wgpu::VertexBufferLayout<'static>>; 2] = [
+    layout::<GpuFigureVertex>(
         VERTEX,
-        &wgpu::vertex_attr_array![3 => Float32x4, 4 => Float32x4, 9 => Float32x4],
-    ),
-    layout::<GpuCharacterInstance>(
-        INSTANCE,
         &wgpu::vertex_attr_array![
-            5 => Float32x4, 6 => Float32x4, 10 => Float32x4, 11 => Float32x4, 12 => Float32x4
+            0 => Float32x3, 1 => Snorm8x4, 2 => Float32x2, 3 => Float32x2, 4 => Uint8x4,
+            5 => Unorm8x4
         ],
+    ),
+    layout::<SoldierInstance>(
+        INSTANCE,
+        &wgpu::vertex_attr_array![6 => Float32x4, 7 => Float32x4, 8 => Float32x4, 9 => Float32x4],
     ),
 ];
 
@@ -79,10 +80,10 @@ pub(super) struct PipelineMaker<'a> {
 
 struct Draw<'a> {
     label: &'a str,
-    source: [&'a str; 2],
+    source: &'a str,
     entry_points: [&'a str; 2],
     buffers: &'a [Option<wgpu::VertexBufferLayout<'static>>],
-    group: Option<&'a wgpu::BindGroupLayout>,
+    groups: &'a [&'a wgpu::BindGroupLayout],
     blend: bool,
     depth: wgpu::CompareFunction,
     coverage: bool,
@@ -94,13 +95,13 @@ pub(super) struct Pipelines {
     pub(super) water: wgpu::RenderPipeline,
     pub(super) models: wgpu::RenderPipeline,
     pub(super) leaves: wgpu::RenderPipeline,
-    pub(super) characters: wgpu::RenderPipeline,
+    pub(super) soldiers: wgpu::RenderPipeline,
     pub(super) boxes: wgpu::RenderPipeline,
     pub(super) puffs: wgpu::RenderPipeline,
     pub(super) marks: wgpu::RenderPipeline,
     pub(super) model_shadows: wgpu::RenderPipeline,
     pub(super) leaf_shadows: wgpu::RenderPipeline,
-    pub(super) character_shadows: wgpu::RenderPipeline,
+    pub(super) soldier_shadows: wgpu::RenderPipeline,
 }
 
 impl PipelineMaker<'_> {
@@ -110,19 +111,19 @@ impl PipelineMaker<'_> {
         ground: &wgpu::BindGroupLayout,
         poses: &wgpu::BindGroupLayout,
     ) -> Pipelines {
-        const COMMON: &str = super::COMMON_SHADER;
         let less = wgpu::CompareFunction::LessEqual;
-        let solid = |label, source, entry_points, buffers, group| Draw {
+        let solid = |label, source, entry_points, buffers, groups| Draw {
             label,
-            source: [COMMON, source],
+            source,
             entry_points,
             buffers,
-            group,
+            groups,
             blend: false,
             depth: less,
             coverage: false,
         };
         let effects = super::EFFECTS_SHADER;
+        let (ground, soldiers, models) = ([ground], [models, poses], [models]);
         Pipelines {
             sky: self.pipeline(&Draw {
                 depth: wgpu::CompareFunction::Always,
@@ -131,7 +132,7 @@ impl PipelineMaker<'_> {
                     super::SKY_SHADER,
                     ["vs_sky", "fs_sky"],
                     &[],
-                    None,
+                    &[],
                 )
             }),
             land: self.pipeline(&solid(
@@ -139,7 +140,7 @@ impl PipelineMaker<'_> {
                 super::GROUND_SHADER,
                 ["vs_ground", "fs_ground"],
                 &LAND_BUFFERS,
-                Some(ground),
+                &ground,
             )),
             water: self.pipeline(&Draw {
                 blend: true,
@@ -148,7 +149,7 @@ impl PipelineMaker<'_> {
                     super::GROUND_SHADER,
                     ["vs_water", "fs_water"],
                     &WATER_BUFFERS,
-                    Some(ground),
+                    &ground,
                 )
             }),
             models: self.pipeline(&solid(
@@ -156,7 +157,7 @@ impl PipelineMaker<'_> {
                 super::MODELS_SHADER,
                 ["vs_model", "fs_model"],
                 &MODEL_BUFFERS,
-                Some(models),
+                &models,
             )),
             leaves: self.pipeline(&Draw {
                 coverage: self.samples > 1,
@@ -165,22 +166,22 @@ impl PipelineMaker<'_> {
                     super::MODELS_SHADER,
                     ["vs_model", "fs_model"],
                     &MODEL_BUFFERS,
-                    Some(models),
+                    &models,
                 )
             }),
-            characters: self.pipeline(&solid(
-                "Medieval characters",
-                super::CHARACTERS_SHADER,
-                ["vs_character", "fs_character"],
-                &CHARACTER_BUFFERS,
-                Some(poses),
+            soldiers: self.pipeline(&solid(
+                "Medieval soldiers",
+                super::SOLDIERS_SHADER,
+                ["vs_soldier", "fs_soldier"],
+                &SOLDIER_BUFFERS,
+                &soldiers,
             )),
             boxes: self.pipeline(&solid(
                 "Medieval effect boxes",
                 effects,
                 ["vs_box", "fs_box"],
                 &BOX_BUFFERS,
-                None,
+                &[],
             )),
             puffs: self.pipeline(&Draw {
                 blend: true,
@@ -189,7 +190,7 @@ impl PipelineMaker<'_> {
                     effects,
                     ["vs_puff", "fs_puff"],
                     &BOX_BUFFERS,
-                    None,
+                    &[],
                 )
             }),
             marks: self.pipeline(&Draw {
@@ -199,7 +200,7 @@ impl PipelineMaker<'_> {
                     effects,
                     ["vs_mark", "fs_mark"],
                     &MARK_BUFFERS,
-                    None,
+                    &[],
                 )
             }),
             model_shadows: self.caster(
@@ -208,7 +209,7 @@ impl PipelineMaker<'_> {
                 "vs_model_shadow",
                 None,
                 &MODEL_BUFFERS,
-                models,
+                &models,
             ),
             leaf_shadows: self.caster(
                 "Medieval leaf shadows",
@@ -216,42 +217,47 @@ impl PipelineMaker<'_> {
                 "vs_model_shadow",
                 Some("fs_model_shadow"),
                 &MODEL_BUFFERS,
-                models,
+                &models,
             ),
-            character_shadows: self.caster(
-                "Medieval character shadows",
-                super::CHARACTERS_SHADER,
-                "vs_character_shadow",
+            soldier_shadows: self.caster(
+                "Medieval soldier shadows",
+                super::SOLDIERS_SHADER,
+                "vs_soldier_shadow",
                 None,
-                &CHARACTER_BUFFERS,
-                poses,
+                &SOLDIER_BUFFERS,
+                &soldiers,
             ),
         }
     }
 
-    fn shader(&self, label: &str, source: [&str; 2]) -> wgpu::ShaderModule {
+    fn shader(&self, label: &str, source: &str) -> wgpu::ShaderModule {
         self.device
             .create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some(label),
-                source: wgpu::ShaderSource::Wgsl(source.concat().into()),
+                source: wgpu::ShaderSource::Wgsl(super::module(source).into()),
             })
     }
 
-    fn pipeline_layout(&self, groups: &[Option<&wgpu::BindGroupLayout>]) -> wgpu::PipelineLayout {
+    fn pipeline_layout(
+        &self,
+        globals: &wgpu::BindGroupLayout,
+        groups: &[&wgpu::BindGroupLayout],
+    ) -> wgpu::PipelineLayout {
+        let groups: Vec<_> = std::iter::once(globals)
+            .chain(groups.iter().copied())
+            .map(Some)
+            .collect();
         self.device
             .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("Medieval battle pipeline layout"),
-                bind_group_layouts: groups,
+                bind_group_layouts: &groups,
                 immediate_size: 0,
             })
     }
 
     fn pipeline(&self, draw: &Draw<'_>) -> wgpu::RenderPipeline {
         let shader = self.shader(draw.label, draw.source);
-        let layout = match draw.group {
-            Some(group) => self.pipeline_layout(&[Some(self.globals), Some(group)]),
-            None => self.pipeline_layout(&[Some(self.globals)]),
-        };
+        let layout = self.pipeline_layout(self.globals, draw.groups);
         let constants = [("plain", f64::from(u8::from(self.plain)))];
         let options = wgpu::PipelineCompilationOptions {
             constants: &constants,
@@ -303,10 +309,10 @@ impl PipelineMaker<'_> {
         vertex: &str,
         fragment: Option<&str>,
         buffers: &[Option<wgpu::VertexBufferLayout<'static>>],
-        group: &wgpu::BindGroupLayout,
+        groups: &[&wgpu::BindGroupLayout],
     ) -> wgpu::RenderPipeline {
-        let shader = self.shader(label, [super::COMMON_SHADER, source]);
-        let layout = self.pipeline_layout(&[Some(self.caster_globals), Some(group)]);
+        let shader = self.shader(label, source);
+        let layout = self.pipeline_layout(self.caster_globals, groups);
         self.device
             .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),

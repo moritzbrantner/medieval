@@ -170,7 +170,7 @@ The next work should deepen the same architecture rather than add another compat
 2. Derive chokepoints from explicit movement/pathing legality rather than renderer geometry.
 3. Add explicit orbit/rotation input using the existing yaw/pitch camera state.
 4. Add formation facing so soldier geometry and movement direction can become meaningful in 3D.
-5. Give soldiers asset-tooling-backed meshes and animation while retaining instancing/LOD boundaries. The scenery already has them ([Battle art](#battle-art)).
+5. Soldiers and scenery have asset-tooling-backed meshes and animation with instancing and levels of detail ([Battle art](#battle-art)).
 
 Terrain height and forest cover are authoritative through the explicit deterministic `TacticalTerrain` interface. Hills remain gameplay-neutral; any future hill, river, combat, or line-of-sight effects must land as separate core rules rather than renderer behavior.
 
@@ -353,17 +353,11 @@ retain charge state; historical records lacking it do not acquire charge bonuses
 
 ## Cavalry presentation
 
-Core `Knights` are the only cavalry classification the renderer reads. They draw
-through the Medieval-owned horse-and-rider package in
-`crates/medieval-renderer/assets/cavalry` (regenerate with
-`node scripts/build-cavalry-assets.mjs`): one rigid-part character per mounted
-soldier whose horse body, hind legs and forelegs ride the pelvis, leg and arm
-joints and whose seated rider rides the torso joint. Mount clips trot on diagonal
-leg pairs, run at charge pace from the same core-derived gait, and fall onto their
-side on core-reported deaths; charge truth stays in core. Each mounted soldier is
-one instance in the same pose-palette batch as infantry. If the package fails
-validation, knights fall back to the infantry knight package and the renderer
-reports `infantry-knight-fallback`; battle state is never touched.
+Core `Knights` are the only cavalry classification the renderer reads. They are drawn as
+horsemen ([Soldiers](#soldiers)): rider and horse are one figure on one skeleton. The horse
+walks, trots, canters or gallops by the speed the unit really has, and the lances go down while
+core has the unit approach or charge. Horsemen stand wider apart than core's slots for men on
+foot, about the same middle and as wide for their depth; charge truth stays in core.
 
 ## Siege gate assault
 
@@ -707,8 +701,8 @@ scenes with KTX2 textures), instead of moving onto `render-engine` like the owne
   software WebGPU adapter, where the page draws a frame in a quarter of a second and `render-engine` needs
   a second or more;
 - a mass battle needs one thing above all, many cheap posed soldiers in few draws, and the renderer's
-  instancing with a pose palette already does that;
-- the reader is 300 lines, and the browser build stays at 1.2 MB compressed.
+  instancing with a table of baked poses does that;
+- the readers are 700 lines, and the browser build stays at 1.2 MB compressed.
 
 `scripts/battle-kits.json` pins the releases by SHA-256 and lists the scenes of each pack.
 `node scripts/stage-battle-kits.mjs` fetches them and writes `web/battle-kits/<pack>.tar`, without the
@@ -719,11 +713,12 @@ fails there until somebody has looked at it and run the script with `--pin`.
 | --- | --- | ---: | --- |
 | `field` | ground scans, trees, pines, bushes, rocks | 4.6 MB | with the page, while the player chooses an army |
 | `castle` | limestone masonry, gate, trebuchet, ram | 2.2 MB | when a battle has a siege |
+| `army` | the soldiers with their movements | 3.1 MB | with the page |
 
 The packs are files beside the page, not part of the WebAssembly. `GpuBattleRenderer::missing_art` names
 the packs a snapshot needs; the browser page fetches them, the desktop window takes them from the bundled
 pages, and `GpuBattleRenderer::load` reads them. A pack that does not load is reported to the player and
-leaves the battle playable without those pieces.
+leaves the battle playable without those pieces; without soldiers, banners and marks still show the units.
 
 `scenery` lays the pieces out from the snapshot. What stands still is laid once and again only when the
 battlefield, the fortifications or the gate's destruction change; engines, gate leaves and banners follow
@@ -743,6 +738,54 @@ no shadows and plain shading of the same scene.
 
 `cargo run --release -p medieval-renderer --example battle_capture -- <directory>` draws review pictures
 without a window, and `-- --bench` measures the largest scenarios.
+
+### Soldiers
+
+The `battle-army` kit has a levy, a spearman, an archer and a mounted knight, each with three levels of
+detail (about 1,000, 340 and 180 triangles on foot, twice that mounted) and 15 clips. `figures.rs` reads
+them and bakes every clip at 30 poses a second into one table; the vertex shader looks a soldier's joints
+up in it, so a posed soldier is 64 bytes of instance data and one draw covers a figure, a level and a
+material however many there are. The kit's white liveries take the side's tinctures and device in the
+shader.
+
+`crowd.rs` keeps one man for every soldier core counts. Core knows units, not men, so what a man does is
+presentation and never read back:
+
+- He keeps the place core's formation gives him, at his own pace and never in step, and walks, runs or
+  rides by the speed he really has. Clips play up to 1.7 times as fast as recorded; a unit that is faster
+  slides a little.
+- When core takes soldiers away, the men nearest the enemy fall, one of four ways, and the men behind
+  them step up. Bodies stay for two and a half minutes of battle, at most 6,000.
+- In a mêlée he looks for the nearest enemy, up to 13 m from his place, faces him, strikes, and flinches
+  when struck. Nobody walks through anybody, so two units that core has in one place meet in a line; only
+  charging horsemen ride through men on foot. Archers shoot while core has their unit shoot.
+- He passes a wall only through an open gate or up a ladder that core has placed, stands beside an engine
+  and not in it, flees when his unit is routed and cheers when his side has won.
+
+The crowd runs on the battle's clock: a paused battle stands still. Formation outlines, picking and facing
+marks use core's formation, not the men. A selected unit's men are tinted.
+
+A figure is drawn at the level its height in the picture asks for, those outside the view are left out,
+and shadows use the next coarser level. A software adapter gets the coarsest level everywhere.
+
+Measured on 2026-12-29 with `battle_capture -- --bench` on an RTX 3060 Ti at 1920 × 1080, snapshot,
+crowd and drawing of a frame together:
+
+| Scenario | Soldiers | CPU | Frame, median | Frame, p95 |
+| --- | ---: | ---: | ---: | ---: |
+| largest, near | 7,680 | 1.0 ms | 3.0 ms | 3.6 ms |
+| largest, whole field | 7,680 | 1.2 ms | 4.2 ms | 4.7 ms |
+| dense melee | 3,328 | 0.7 ms | 3.4 ms | 5.5 ms |
+
+What a crowd shares and what each frame takes (`GpuBattleRenderer::soldier_cost`):
+
+| | One soldier | One formation | Largest scenario, whole field |
+| --- | ---: | ---: | ---: |
+| In view | 1 | 110 | 6,384 |
+| Meshes, poses and textures, shared | 10.2 MB | 10.2 MB | 10.2 MB |
+| Draws | 1 | 1 | 1 |
+| Triangles | 1,036 | 113,960 | 1,078,896 |
+| Instances written each frame | 64 B | 7 KB | 409 KB |
 
 ### Marks on the ground
 
@@ -824,7 +867,7 @@ presentation-only effects:
   gate) and a dust cloud. Every shot ends before the next pulse.
 - **Combat and movement.** Mutually or one-way engaged pairs within the core
   contact distance raise dust along their front, with weapon flashes just after
-  each pulse; core `Hit` soldier events flash at the struck soldier. Moving and
+  each pulse. Moving and
   routed units trail dust, heavier for knights.
 - **Siege damage.** Core gate integrity drives explicit stages: below 75 %
   splinters at the attacked face and cracks on the closed gate, below 40 % a

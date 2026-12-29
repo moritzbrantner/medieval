@@ -1,19 +1,5 @@
 // Kit pieces: masonry, timber, engines, trees, rocks, and the cloth of banners.
 
-struct MaterialUniform {
-    // Whether the normal map holds the mesh's own normals, whether alpha cuts out, how far the
-    // wind moves it, and whether it has a normal map.
-    flags: vec4<f32>,
-    // Multiplies the colour.
-    tint: vec4<f32>,
-};
-
-@group(1) @binding(0) var color_map: texture_2d<f32>;
-@group(1) @binding(1) var normal_map: texture_2d<f32>;
-@group(1) @binding(2) var surface_map: texture_2d<f32>;
-@group(1) @binding(3) var material_sampler: sampler;
-@group(1) @binding(4) var<uniform> material: MaterialUniform;
-
 struct ModelInput {
     @location(0) position: vec3<f32>,
     @location(1) normal: vec4<f32>,
@@ -93,25 +79,6 @@ fn vs_model(input: ModelInput) -> ModelOutput {
     output.turn_z = input.row_z.xyz;
     output.heraldry = input.look.x;
     return output;
-}
-
-// A tangent frame from how the position and the coordinates change across the screen.
-fn bumped(world: vec3<f32>, normal: vec3<f32>, uv: vec2<f32>, map: vec3<f32>) -> vec3<f32> {
-    let dpx = dpdx(world);
-    let dpy = dpdy(world);
-    let dux = dpdx(uv);
-    let duy = dpdy(uv);
-    let across = cross(dpy, normal);
-    let along = cross(normal, dpx);
-    let tangent = across * dux.x + along * duy.x;
-    let bitangent = across * dux.y + along * duy.y;
-    let size = max(dot(tangent, tangent), dot(bitangent, bitangent));
-    if size <= 0.0 {
-        return normal;
-    }
-    let scale = inverseSqrt(size);
-    // Texture v runs down, the map's green up.
-    return normalize(tangent * scale * map.x - bitangent * scale * map.y + normal * map.z);
 }
 
 @fragment

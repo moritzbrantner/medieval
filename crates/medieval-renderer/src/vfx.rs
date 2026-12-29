@@ -3,8 +3,8 @@
 //!
 //! Every effect is a pure function of one [`BattleRenderSnapshot`], the camera
 //! and a [`VfxBudget`]. Effects only read core-reported state (the latest
-//! pulse's [`RangedShot`]s, engagement targets, destinations, soldier events
-//! and gate integrity) and emit world instances; they never create
+//! pulse's [`RangedShot`]s, engagement targets, destinations and gate
+//! integrity) and emit world instances; they never create
 //! casualties, block movement, or feed anything back into `medieval-core`.
 //!
 //! Each frame, effects are frustum culled as a whole, assigned a level of
@@ -18,7 +18,7 @@ use medieval_core::{
 };
 
 use crate::{
-    BattleRenderSnapshot, RenderSiegeArea, RenderSoldierEvent, RenderUnitInstance,
+    BattleRenderSnapshot, RenderSiegeArea, RenderUnitInstance,
     camera::Frustum,
     gpu::{
         GpuWorldInstance,
@@ -39,7 +39,6 @@ const ARROW_RELEASE_SPREAD_TICKS: f32 = 3.0;
 const ARROW_IMPACT_TICKS: f32 = 6.0;
 const ARROW_LANDING_SPREAD_MM: f32 = 3_500.0;
 const STONE_FLIGHT_TICKS: f32 = 14.0;
-const HIT_EFFECT_TICKS: u64 = 6;
 const DUST_CYCLE_TICKS: u64 = 16;
 const SMOKE_CYCLE_TICKS: u64 = 40;
 /// Gate integrity fractions where damage becomes visible and starts to smoke.
@@ -114,11 +113,6 @@ enum EffectKind {
         center: [f32; 3],
         along: [f32; 2],
         half_front: f32,
-        seed: u64,
-    },
-    Hit {
-        center: [f32; 3],
-        age: u64,
         seed: u64,
     },
     Dust {
@@ -260,28 +254,6 @@ fn live_effects(snapshot: &BattleRenderSnapshot) -> Vec<Effect> {
             }
         }
 
-        for event in &unit.soldier_events {
-            let RenderSoldierEvent::Hit { tick, soldier } = *event else {
-                continue;
-            };
-            let age = snapshot.tick.saturating_sub(tick);
-            let Some(center) = unit.soldier_centers_mm.get(usize::from(soldier)) else {
-                continue;
-            };
-            if age < HIT_EFFECT_TICKS {
-                effects.push(Effect {
-                    priority: 2,
-                    center: *center,
-                    radius: 1_200.0,
-                    kind: EffectKind::Hit {
-                        center: *center,
-                        age,
-                        seed: tick ^ (u64::from(soldier) << 20) ^ ((index as u64) << 40),
-                    },
-                });
-            }
-        }
-
         if is_moving(unit) && !unit.soldier_centers_mm.is_empty() {
             let frontage = f32::from(unit.frontage_slots.max(1).min(unit.soldiers.max(1)));
             let ranks = (f32::from(unit.soldiers) / frontage).ceil();
@@ -389,20 +361,6 @@ fn emit(
             half_front,
             seed,
         } => emit_melee(snapshot.tick, center, along, half_front, seed, lod, out),
-        EffectKind::Hit { center, age, seed } => {
-            let fade = 1.0 - age as f32 / HIT_EFFECT_TICKS as f32;
-            out.push(instance(center, [140.0 * fade; 3], SPARK_MATERIAL, 1.0));
-            if lod != Lod::Far {
-                let ground = center[1] - SOLDIER_CENTER_Y_MM;
-                let jitter = hash(seed, 1) - 0.5;
-                out.push(instance(
-                    [center[0] + jitter * 400.0, ground + 250.0, center[2]],
-                    [250.0 + 350.0 * (1.0 - fade); 3],
-                    DUST_MATERIAL,
-                    0.4 * fade,
-                ));
-            }
-        }
         EffectKind::Dust { unit } => emit_dust(snapshot, &snapshot.units[unit], unit, lod, out),
     }
 }

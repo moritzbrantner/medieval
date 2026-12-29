@@ -12,7 +12,7 @@ use serde::Deserialize;
 
 const HERALDRY_JSON: &str = include_str!("../assets/heraldry/heraldry.json");
 
-/// Palette slots in the character palette uniform.
+/// Palette slots in the tincture uniform.
 pub(crate) const MAX_PALETTE_SLOTS: usize = 8;
 /// A heraldry code is `palette slot + DIVISION_STRIDE * division`.
 const DIVISION_STRIDE: u32 = 16;
@@ -36,8 +36,6 @@ const DIVISIONS: [&str; 10] = [
 struct HeraldryManifest {
     schema_version: u32,
     recipe_version: String,
-    base_palette: String,
-    heraldic_groups: Vec<String>,
     sides: SidesEntry,
     palettes: Vec<PaletteEntry>,
     devices: Vec<DeviceEntry>,
@@ -81,10 +79,6 @@ pub(crate) struct HeraldryPalette {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct HeraldryPackage {
-    /// Material palette in the character manifest supplying non-cloth roles.
-    pub(crate) base_palette: String,
-    /// Mesh groups that display the heraldic device.
-    pub(crate) heraldic_groups: BTreeSet<String>,
     /// Palettes in uniform slot order.
     pub(crate) palettes: Vec<HeraldryPalette>,
     devices: Vec<(String, u32)>,
@@ -131,8 +125,6 @@ impl HeraldryPackage {
             devices.push((device.id.clone(), division as u32));
         }
         let mut package = Self {
-            base_palette: manifest.base_palette,
-            heraldic_groups: manifest.heraldic_groups.into_iter().collect(),
             palettes: manifest
                 .palettes
                 .into_iter()
@@ -162,6 +154,22 @@ impl HeraldryPackage {
             return Err("heraldry side defaults must differ in palette and device".to_owned());
         }
         Ok(package)
+    }
+
+    /// Field and charge of every slot, as the shaders read them.
+    pub(crate) fn tinctures(&self) -> [[f32; 4]; MAX_PALETTE_SLOTS * 2] {
+        let mut colors = [[0.0, 0.0, 0.0, 1.0]; MAX_PALETTE_SLOTS * 2];
+        for (slot, palette) in self.palettes.iter().enumerate() {
+            for (part, srgb8) in [palette.field_srgb8, palette.charge_srgb8]
+                .into_iter()
+                .enumerate()
+            {
+                for (channel, value) in srgb8.into_iter().enumerate() {
+                    colors[slot * 2 + part][channel] = f32::from(value) / 255.0;
+                }
+            }
+        }
+        colors
     }
 
     /// The heraldry code of a packaged palette and device.

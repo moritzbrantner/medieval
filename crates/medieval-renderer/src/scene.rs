@@ -1,14 +1,17 @@
 use std::collections::BTreeSet;
 
 use medieval_core::{
-    BattlePoint, BattleSide, DeploymentZone, FactionPresentation, FlatBattlefield, Formation,
-    RangedShot, SiegeArea, SiegeEngineKind, SiegeObjectiveStatus, SiegeProfile, TacticalBattle,
-    TacticalBattleState, TacticalTerrain, TacticalTerrainCell, UnitKind,
+    BattlePoint, BattleSide, DeploymentZone, Facing, FactionPresentation, FlatBattlefield,
+    Formation, RangedShot, SiegeArea, SiegeEngineKind, SiegeObjectiveStatus, SiegeProfile,
+    TacticalBattle, TacticalBattleState, TacticalTerrain, TacticalTerrainCell, UnitKind,
 };
 
 use crate::{AtmospherePackage, AtmosphereProfile, Camera3d, terrain::Ground};
 
 const SOLDIER_SPACING_MM: f32 = 900.0;
+/// A horse's room along its way and beside the next one. Core gives horsemen the slots of men on
+/// foot; they are drawn wider about the same middle.
+const HORSE_SPACING_MM: [f32; 2] = [2_600.0, 1_250.0];
 const SOLDIER_CENTER_Y_MM: f32 = 900.0;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -232,22 +235,6 @@ pub struct RenderUnitInstance {
     /// to pick a combat stance or the approach gait.
     pub engagement_target: Option<String>,
     pub attack_range_mm: u32,
-    /// Core-owned localized soldier outcomes of recent ticks. Animation only
-    /// plays them; it never decides which soldier is struck or dies.
-    pub soldier_events: Vec<RenderSoldierEvent>,
-}
-
-/// A core-reported localized soldier outcome, projected for animation.
-///
-/// Core local contact state (#236) is the only source of these events; until
-/// it reports them, captured snapshots carry none.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum RenderSoldierEvent {
-    /// The living soldier in formation slot `soldier` was struck at `tick`.
-    Hit { tick: u64, soldier: u16 },
-    /// A soldier fell at `tick` at renderer world-space `center_mm`. It has
-    /// already left the unit's soldier count and formation slots.
-    Death { tick: u64, center_mm: [f32; 3] },
 }
 
 impl RenderUnitInstance {
@@ -332,10 +319,10 @@ impl BattleRenderSnapshot {
                         unit.position(),
                         unit.soldiers(),
                         unit.frontage_slots(),
+                        horses_along(unit.unit_kind(), unit.facing()),
                     ),
                     engagement_target: unit.engagement_target().map(str::to_owned),
                     attack_range_mm: unit.attack_range_mm(),
-                    soldier_events: Vec::new(),
                 }
             })
             .collect();
@@ -428,14 +415,41 @@ const fn render_area(area: SiegeArea) -> RenderSiegeArea {
     }
 }
 
+/// Which way a formation's horses stand.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HorsesAlong {
+    X,
+    Depth,
+}
+
+fn horses_along(kind: Option<UnitKind>, facing: Option<Facing>) -> Option<HorsesAlong> {
+    (kind == Some(UnitKind::Knights)).then(|| match facing.map(Facing::direction) {
+        Some([x, y]) if y.abs() > x.abs() => HorsesAlong::Depth,
+        _ => HorsesAlong::X,
+    })
+}
+
 fn soldier_centers(
     ground: &Ground,
     position: BattlePoint,
     soldiers: u16,
     frontage_slots: u16,
+    horses: Option<HorsesAlong>,
 ) -> Vec<[f32; 3]> {
     let count = usize::from(soldiers);
-    let frontage = usize::from(frontage_slots.max(1).min(soldiers.max(1)));
+    let mut frontage = usize::from(frontage_slots.max(1).min(soldiers.max(1)));
+    let mut spacing = [SOLDIER_SPACING_MM; 2];
+    if let Some(along) = horses {
+        let [long, wide] = HORSE_SPACING_MM;
+        spacing = match along {
+            HorsesAlong::X => [long, wide],
+            HorsesAlong::Depth => [wide, long],
+        };
+        // As wide for its depth as core's formation.
+        let shape = frontage as f32 / count.div_ceil(frontage).max(1) as f32;
+        let files = (count as f32 * shape * spacing[1] / spacing[0]).sqrt();
+        frontage = (files.round() as usize).clamp(1, count.max(1));
+    }
     let ranks = count.div_ceil(frontage).max(1);
     let center_file = (frontage.saturating_sub(1)) as f32 / 2.0;
     let center_rank = (ranks.saturating_sub(1)) as f32 / 2.0;
@@ -443,8 +457,8 @@ fn soldier_centers(
         .map(|index| {
             let file = index % frontage;
             let rank = index / frontage;
-            let x = position.x_mm as f32 + (file as f32 - center_file) * SOLDIER_SPACING_MM;
-            let z = position.y_mm as f32 + (rank as f32 - center_rank) * SOLDIER_SPACING_MM;
+            let x = position.x_mm as f32 + (file as f32 - center_file) * spacing[0];
+            let z = position.y_mm as f32 + (rank as f32 - center_rank) * spacing[1];
             [x, ground.at(x, z) + SOLDIER_CENTER_Y_MM, z]
         })
         .collect()
@@ -583,6 +597,7 @@ mod tests {
             BattlePoint::new(50_000, 50_000),
             1,
             1,
+            None,
         );
         assert_eq!(centers.len(), 1);
         assert_eq!(

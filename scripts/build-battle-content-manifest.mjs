@@ -13,12 +13,10 @@ const OUTPUT = new URL("web/battle-content-manifest.mjs", root);
 export const BATTLE_CONTENT_CHUNK_BYTES = 48 * 1024;
 export const BATTLE_CONTENT_GAME_ID = "medieval.online-battle";
 
-// Served over HTTPS from web/battle-content/ (a link to the renderer's asset directory).
+// Served over HTTPS from web/battle-content/ (links to the renderer's asset directories).
 export const BATTLE_CONTENT_FILES = Object.freeze([
-  "characters/archer.obj",
-  "characters/knight.obj",
-  "characters/materials.json",
-  "characters/soldier.obj",
+  "atmosphere/atmosphere.json",
+  "heraldry/heraldry.json",
 ]);
 
 function sha256(bytes) {

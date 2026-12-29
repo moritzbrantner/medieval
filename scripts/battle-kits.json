@@ -23,6 +23,10 @@
     "siege-castle": {
       "tar": "siege-castle.kit.tar",
       "sha256": "39a0b11606723b9bc81382b22b550baa79d94d44ae51a984474da70177c51fe1"
+    },
+    "battle-army": {
+      "tar": "battle-army.kit.tar",
+      "sha256": "6b28bc9615b3142794e23c430bffd1fd72bc272a9f1ddfbf4c450858abb8405a"
     }
   },
   "packs": {
@@ -106,6 +110,21 @@
           "siege-castle.kit.ram.frame/default",
           "siege-castle.kit.ram.beam/default",
           "siege-castle.kit.ram.wheel/default"
+        ]
+      }
+    ],
+    "army": [
+      {
+        "kit": "battle-army",
+        "dropMips": 1,
+        "attachments": [
+          "battle-army-descriptor"
+        ],
+        "scenes": [
+          "battle-army.levy/default",
+          "battle-army.spearman/default",
+          "battle-army.archer/default",
+          "battle-army.knight/default"
         ]
       }
     ]

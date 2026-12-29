@@ -117,10 +117,8 @@ function disconnect({ host, guest }) {
 test("the trusted manifest ships with the release and matches the served battle assets", async () => {
   assert.equal(committedModule, renderBattleContentModule(await buildBattleContentManifest()));
   assert.deepEqual(requiredBattlePaths(), [
-    "characters/archer.obj",
-    "characters/knight.obj",
-    "characters/materials.json",
-    "characters/soldier.obj",
+    "atmosphere/atmosphere.json",
+    "heraldry/heraldry.json",
   ]);
   assert.equal(BATTLE_CONTENT_MANIFEST.game.version, `${MEDIEVAL_RELEASE}+content.${BATTLE_CONTENT_FINGERPRINT.slice(0, 16)}`);
   assert.ok(BATTLE_CONTENT_MANIFEST.files.every((file) => file.role === "asset"));
@@ -150,10 +148,10 @@ test("missing content downloads over HTTPS and verifies before the local gate op
 
 test("corrupt bytes from the origin fail closed and leave the file unverified", async () => {
   const store = memoryStore();
-  const origin = fakeOrigin({ corrupt: "characters/knight.obj" });
+  const origin = fakeOrigin({ corrupt: "heraldry/heraldry.json" });
   await assert.rejects(syncBattleContent({ store, fetchFromOrigin: origin.fetchFromOrigin }), /hash mismatch/);
-  assert.equal(store.missingChunks("characters/knight.obj").length, 1);
-  assert.equal(verifiedPaths(store).includes("characters/knight.obj"), false);
+  assert.equal(store.missingChunks("heraldry/heraldry.json").length, 1);
+  assert.equal(verifiedPaths(store).includes("heraldry/heraldry.json"), false);
 });
 
 test("GameFiles requests a friend's verified files, projects transfer progress, and skips the origin", async () => {
@@ -203,7 +201,7 @@ test("a friend who has not opted in serves nothing and the origin supplies every
   const store = memoryStore();
   const requester = new BattleFileSharing({ session: pair.guest, store });
   try {
-    await assert.rejects(requester.download("characters/archer.obj"), /rejected: unavailable/);
+    await assert.rejects(requester.download("atmosphere/atmosphere.json"), /rejected: unavailable/);
     const origin = fakeOrigin();
     await syncBattleContent({
       store,
@@ -224,7 +222,7 @@ test("a friend's unverified files are never served even after opting in", async 
   friend.seeding = true;
   const requester = new BattleFileSharing({ session: pair.guest, store: memoryStore() });
   try {
-    await assert.rejects(requester.download("characters/knight.obj"), /rejected: unavailable/);
+    await assert.rejects(requester.download("heraldry/heraldry.json"), /rejected: unavailable/);
     assert.equal(friend.uploadedBytes, 0);
   } finally {
     friend.close();
@@ -240,8 +238,8 @@ test("corrupt bytes from a friend fail closed against Medieval's manifest and fa
   const store = memoryStore();
   const requester = new BattleFileSharing({ session: pair.guest, store });
   try {
-    await assert.rejects(requester.download("characters/materials.json"), /hash mismatch|does not match/i);
-    assert.equal(store.missingChunks("characters/materials.json").length, 1);
+    await assert.rejects(requester.download("heraldry/heraldry.json"), /hash mismatch|does not match/i);
+    assert.equal(store.missingChunks("heraldry/heraldry.json").length, 1);
     assert.equal(requester.pendingRequests(), 0);
 
     const origin = fakeOrigin();
@@ -266,7 +264,7 @@ test("a disconnect during a friend request clears pending state and keeps the ba
   const store = memoryStore();
   const requester = new BattleFileSharing({ session: pair.guest, store, channelWaitMs: 10 });
   try {
-    const download = requester.download("characters/archer.obj");
+    const download = requester.download("atmosphere/atmosphere.json");
     await new Promise((resolve) => setTimeout(resolve, 20));
     assert.equal(requester.pendingRequests(), 1);
     disconnect(pair);
@@ -300,7 +298,7 @@ test("a friend that never answers times out, clears pending state, and falls bac
   const store = memoryStore();
   const requester = new BattleFileSharing({ session: pair.guest, store, requestTimeoutMs: 15 });
   try {
-    await assert.rejects(requester.download("characters/soldier.obj"), /timed out/);
+    await assert.rejects(requester.download("atmosphere/atmosphere.json"), /timed out/);
     assert.equal(requester.pendingRequests(), 0);
     const origin = fakeOrigin();
     await syncBattleContent({
@@ -318,7 +316,7 @@ test("without a friend content channel the request falls back after the channel 
   const session = new FakeSession("solo");
   const requester = new BattleFileSharing({ session, store: memoryStore(), channelWaitMs: 10 });
   try {
-    await assert.rejects(requester.download("characters/archer.obj"), /No friend content channel/);
+    await assert.rejects(requester.download("atmosphere/atmosphere.json"), /No friend content channel/);
   } finally {
     requester.close();
   }
@@ -330,14 +328,14 @@ test("closing for battle stops serving and rejects in-flight requests", async ()
   const seeder = new BattleFileSharing({ session: pair.host, store: await verifiedStore() });
   seeder.seeding = true;
   const requester = new BattleFileSharing({ session: pair.guest, store: memoryStore() });
-  const download = requester.download("characters/archer.obj");
+  const download = requester.download("atmosphere/atmosphere.json");
   await new Promise((resolve) => setTimeout(resolve, 10));
   seeder.close();
   requester.close();
   assert.equal(seeder.seeding, false);
   await assert.rejects(download, /closed/);
   assert.equal(requester.pendingRequests(), 0);
-  await assert.rejects(requester.download("characters/archer.obj"), /closed/);
+  await assert.rejects(requester.download("atmosphere/atmosphere.json"), /closed/);
 });
 
 test("battle file sharing requires a content-sharing session", () => {
@@ -354,7 +352,7 @@ test("the persistent cache is release/content scoped and evicts corrupt entries"
   const namespace = `${BATTLE_CONTENT_MANIFEST.game.id}\0${BATTLE_CONTENT_MANIFEST.game.version}`;
   const entries = await persistence.list(namespace);
   assert.equal(entries.length, requiredBattlePaths().length);
-  const corrupt = entries.find((entry) => entry.path === "characters/materials.json");
+  const corrupt = entries.find((entry) => entry.path === "heraldry/heraldry.json");
   const bytes = new Uint8Array(corrupt.bytes);
   bytes[0] ^= 0xff;
   await persistence.put(namespace, corrupt.path, corrupt.index, bytes);
@@ -363,7 +361,7 @@ test("the persistent cache is release/content scoped and evicts corrupt entries"
   assert.deepEqual(await second.ready, { accepted: entries.length - 1, rejected: 1 });
   const origin = fakeOrigin();
   await syncBattleContent({ store: second, fetchFromOrigin: origin.fetchFromOrigin });
-  assert.deepEqual(origin.requests, ["characters/materials.json"]);
+  assert.deepEqual(origin.requests, ["heraldry/heraldry.json"]);
 });
 
 test("the controller wires GameFiles sharing, opt-in serving, HTTPS fallback, and battle-start pause", () => {

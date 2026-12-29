@@ -13,7 +13,7 @@ use serde::Serialize;
 pub(crate) struct SandboxStatus {
     pub(crate) tick: u64,
     pub(crate) terrain_vertices: u32,
-    pub(crate) cavalry: CavalryStatus,
+    pub(crate) soldiers: SoldiersStatus,
     pub(crate) battle_state: TacticalBattleState,
     pub(crate) paused: bool,
     pub(crate) speed_multiplier: f64,
@@ -62,9 +62,10 @@ pub(crate) struct UnitOrderStatus {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct CavalryStatus {
-    pub(crate) package: &'static str,
-    pub(crate) instances: u32,
+pub(crate) struct SoldiersStatus {
+    pub(crate) living: u32,
+    pub(crate) mounted: u32,
+    pub(crate) fallen: u32,
 }
 
 #[derive(Serialize)]
