@@ -20,83 +20,89 @@ fn representative_geometry_is_deterministic_and_has_a_fixed_budget() {
                     .position
                     .iter()
                     .chain(vertex.normal.iter())
-                    .chain(vertex.color.iter())
                     .all(|value| value.is_finite())
             );
-            assert!((0.0..=field.width_mm as f32).contains(&vertex.position[0]));
-            assert!((0.0..=field.depth_mm as f32).contains(&vertex.position[2]));
-            assert!(vertex.position[1] >= -200.0);
-            let length = vertex.normal[..3]
+            let length = vertex
+                .normal
                 .iter()
                 .map(|component| component * component)
                 .sum::<f32>();
             assert!((length - 1.0).abs() < 0.0001);
         }
+        assert!(
+            mesh.indices
+                .iter()
+                .all(|index| (*index as usize) < mesh.vertices.len())
+        );
     }
 }
 
+/// The land rises and falls between cells, but in the middle of every dry cell it has the height
+/// core rules with, and it never leaves the range of the cells around it.
 #[test]
-fn every_top_triangle_matches_the_authoritative_logical_surface() {
-    let field = FlatBattlefield::new(100_003, 80_005);
+fn the_land_has_the_core_height_in_the_middle_of_its_cells() {
+    // Two metres a square: the middle of a 12.5 m cell is never far from a vertex.
+    let field = FlatBattlefield::new(100_000, 100_000);
     for location in BattlefieldLocation::ALL {
         let terrain = TacticalTerrain::for_location(location);
         let mesh = TerrainMesh::prepare(terrain, field);
-        for triangle in mesh
-            .vertices
-            .as_chunks::<3>()
-            .0
-            .iter()
-            .filter(|triangle| triangle[0].normal[1] > 0.99)
-        {
-            let x = triangle
+        let mut seen = 0;
+        for vertex in &mesh.vertices {
+            let [x, y, z] = vertex.position;
+            if !(0.0..=100_000.0).contains(&x) || !(0.0..=100_000.0).contains(&z) {
+                continue;
+            }
+            let from_middle = |value: f32| ((value / 12_500.0).fract() - 0.5).abs() * 12_500.0;
+            let cell = |value: f32| ((value / 12_500.0) as u32).min(7);
+            let river = terrain
+                .river_cells()
                 .iter()
-                .map(|vertex| vertex.position[0])
-                .sum::<f32>()
-                / 3.0;
-            let z = triangle
-                .iter()
-                .map(|vertex| vertex.position[2])
-                .sum::<f32>()
-                / 3.0;
-            let expected = terrain.height_mm(field, BattlePoint::new(x as u32, z as u32)) as f32;
-            assert!(
-                triangle.iter().all(|vertex| vertex.position[1] == expected),
-                "{location:?}: top differs at ({x},{z})"
-            );
+                .any(|river| river.cell_x == cell(x));
+            if river || from_middle(x) > 1_500.0 || from_middle(z) > 1_500.0 {
+                continue;
+            }
+            let core = terrain.height_mm(field, BattlePoint::new(x as u32, z as u32)) as f32;
+            assert_eq!(y, core, "{location:?} at {x}, {z}");
+            seen += 1;
         }
+        assert!(seen > 200, "{location:?}");
     }
 }
 
 #[test]
-fn tiny_cells_do_not_generate_nonfinite_or_degenerate_top_triangles() {
+fn the_river_has_water_above_its_bed_and_none_beside_it() {
+    let field = FlatBattlefield::new(100_000, 100_000);
+    let water =
+        |location| TerrainMesh::prepare(TacticalTerrain::for_location(location), field).water;
+    assert!(water(BattlefieldLocation::ForestClearing).is_empty());
+    let river = water(BattlefieldLocation::RiverFord);
+    assert!(river.iter().any(|vertex| vertex.depth > 1_000.0));
+    let bank = river
+        .iter()
+        .map(|vertex| vertex.position[0])
+        .fold(f32::INFINITY, f32::min);
+    assert!(
+        river
+            .iter()
+            .filter(|vertex| vertex.position[0] == bank)
+            .all(|vertex| vertex.depth <= 0.0)
+    );
+}
+
+#[test]
+fn tiny_battlefields_do_not_generate_nonfinite_geometry() {
     for field in [FlatBattlefield::new(1, 1), FlatBattlefield::new(7, 5)] {
         let mesh = TerrainMesh::prepare(
-            TacticalTerrain::for_location(BattlefieldLocation::ForestClearing),
+            TacticalTerrain::for_location(BattlefieldLocation::RiverFord),
             field,
         );
         assert!(!mesh.vertices.is_empty());
-        assert!(
-            mesh.vertices
+        assert!(mesh.vertices.iter().all(|vertex| {
+            vertex
+                .normal
                 .iter()
-                .all(|vertex| vertex.normal.iter().all(|value| value.is_finite()))
-        );
-    }
-}
-
-#[test]
-fn collapsed_grid_neighbors_do_not_leave_tiny_field_perimeters_open() {
-    for field in [FlatBattlefield::new(1, 1), FlatBattlefield::new(7, 5)] {
-        let mesh = TerrainMesh::prepare(
-            TacticalTerrain::for_location(BattlefieldLocation::ForestClearing),
-            field,
-        );
-        for [x, z] in [[-1.0, 0.0], [1.0, 0.0], [0.0, -1.0], [0.0, 1.0]] {
-            assert!(
-                mesh.vertices
-                    .iter()
-                    .any(|vertex| vertex.normal[0] * x + vertex.normal[2] * z > 0.5),
-                "field {field:?} is missing exposed perimeter direction ({x},{z})"
-            );
-        }
+                .chain(vertex.position.iter())
+                .all(|value| value.is_finite())
+        }));
     }
 }

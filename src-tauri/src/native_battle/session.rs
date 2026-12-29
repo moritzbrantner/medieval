@@ -63,7 +63,12 @@ impl NativeBattleSession {
     }
 
     pub(super) fn snapshot(&self) -> BattleRenderSnapshot {
-        BattleRenderSnapshot::project(&self.battle, &self.controls.render_view(&self.battle))
+        let tick = 1.0 / f64::from(TACTICAL_TICKS_PER_SECOND);
+        let view = self
+            .controls
+            .render_view(&self.battle)
+            .with_tick_share((self.tick_remainder.as_secs_f64() / tick) as f32);
+        BattleRenderSnapshot::project(&self.battle, &view)
     }
 }
 

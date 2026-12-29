@@ -1,0 +1,113 @@
+{
+  "kits": {
+    "greyhaven-terrain": {
+      "tar": "greyhaven.terrain.tar",
+      "sha256": "4658d673c8994f2595c362e6085172402735e3e4f4222ef866fb0e27015e2898"
+    },
+    "greyhaven-trees": {
+      "tar": "greyhaven-trees.kit.tar",
+      "sha256": "6369b09704dcb657710a9b6a10a7dccde8f3d89be21a2d90b3cd5c65a77d8681"
+    },
+    "greyhaven-pines": {
+      "tar": "greyhaven-pines.kit.tar",
+      "sha256": "658ecda9cdf1d6d6f582be487ff2be27992b815e02db9db1f8ab1045bceb84a8"
+    },
+    "woodland-bushes": {
+      "tar": "woodland-bushes.kit.tar",
+      "sha256": "e82d2c620f22f269fa87f9e52192887ff1f143b735f9a636c5e5554167d1dc4e"
+    },
+    "limestone-rocks": {
+      "tar": "limestone-rocks.kit.tar",
+      "sha256": "85a08c46dab2d4265c885cadf218204e1f44c18b8822667d741ea6862db4ff2a"
+    },
+    "siege-castle": {
+      "tar": "siege-castle.kit.tar",
+      "sha256": "39a0b11606723b9bc81382b22b550baa79d94d44ae51a984474da70177c51fe1"
+    }
+  },
+  "packs": {
+    "field": [
+      {
+        "kit": "greyhaven-terrain",
+        "dropMips": 1,
+        "scenes": [
+          "greyhaven.terrain.grass/default",
+          "greyhaven.terrain.forest/default",
+          "greyhaven.terrain.path/default",
+          "greyhaven.terrain.rock/default",
+          "greyhaven.terrain.gravel/default"
+        ]
+      },
+      {
+        "kit": "greyhaven-trees",
+        "dropMips": 1,
+        "scenes": [
+          "greyhaven-trees.kit.oak/lod1",
+          "greyhaven-trees.kit.oak-2/lod1",
+          "greyhaven-trees.kit.beech/lod1",
+          "greyhaven-trees.kit.birch/lod1",
+          "greyhaven-trees.kit.birch-2/lod1"
+        ]
+      },
+      {
+        "kit": "greyhaven-pines",
+        "dropMips": 1,
+        "scenes": [
+          "greyhaven-pines.kit.scots-pine/lod1",
+          "greyhaven-pines.kit.scots-pine-2/lod1"
+        ]
+      },
+      {
+        "kit": "woodland-bushes",
+        "dropMips": 1,
+        "scenes": [
+          "woodland-bushes.kit.hazel-1/lod2",
+          "woodland-bushes.kit.hawthorn-1/lod2",
+          "woodland-bushes.kit.bramble-1/lod2"
+        ]
+      },
+      {
+        "kit": "limestone-rocks",
+        "dropMips": 1,
+        "scenes": [
+          "limestone-rocks.kit.outcrop-1/lod3",
+          "limestone-rocks.kit.outcrop-2/lod3",
+          "limestone-rocks.kit.block-1/lod2",
+          "limestone-rocks.kit.block-3/lod2",
+          "limestone-rocks.kit.scree-2/lod2"
+        ]
+      }
+    ],
+    "castle": [
+      {
+        "kit": "siege-castle",
+        "dropMips": 1,
+        "scenes": [
+          "siege-castle.kit.limestone.stretcher/default",
+          "siege-castle.kit.limestone.stretcher-plinth/default",
+          "siege-castle.kit.limestone.stretcher-string/default",
+          "siege-castle.kit.limestone.merlon/default",
+          "siege-castle.kit.limestone.half/default",
+          "siege-castle.kit.limestone.fragment/default",
+          "siege-castle.kit.limestone.header/default",
+          "siege-castle.kit.limestone.voussoir-12/default",
+          "siege-castle.kit.limestone.voussoir-12-plinth/default",
+          "siege-castle.kit.limestone.voussoir-12-string/default",
+          "siege-castle.kit.timber.door/default",
+          "siege-castle.kit.timber.door-split/default",
+          "siege-castle.kit.timber.door-broken/default",
+          "siege-castle.kit.timber.bar/default",
+          "siege-castle.kit.timber.deck-r12/default",
+          "siege-castle.kit.timber.fragment/default",
+          "siege-castle.kit.trebuchet.frame/default",
+          "siege-castle.kit.trebuchet.arm/default",
+          "siege-castle.kit.trebuchet.chest/default",
+          "siege-castle.kit.trebuchet.pouch/default",
+          "siege-castle.kit.ram.frame/default",
+          "siege-castle.kit.ram.beam/default",
+          "siege-castle.kit.ram.wheel/default"
+        ]
+      }
+    ]
+  }
+}

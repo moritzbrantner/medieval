@@ -1,16 +1,20 @@
+mod art;
 mod atmosphere;
 mod camera;
 mod character_assets;
 mod gpu;
 mod heraldry;
+mod marks;
 mod scene;
+mod scenery;
 mod soldier_motion;
 mod terrain;
 
+pub use art::ArtPack;
 pub use atmosphere::{AtmosphereFixture, AtmospherePackage, AtmosphereProfile, PrecipitationKind};
 pub use camera::{Camera3d, ViewportRay};
 pub use character_assets::CavalryPackage;
-pub use gpu::GpuBattleRenderer;
+pub use gpu::{GpuBattleRenderer, RenderQuality, wanted_features};
 pub use scene::{
     BattleRenderSnapshot, RenderSiegeArea, RenderSiegeCapture, RenderSiegeEngine,
     RenderSiegeObjectives, RenderSiegeSnapshot, RenderSiegeTower, RenderSoldierEvent,
@@ -18,10 +22,7 @@ pub use scene::{
 };
 
 mod terrain_mesh;
-pub use terrain_mesh::{TerrainMesh, TerrainVertex};
-
-mod vegetation;
-pub use vegetation::{VegetationLayer, VegetationLod, VegetationStats};
+pub use terrain_mesh::{TerrainMesh, TerrainVertex, WaterVertex};
 
 mod vfx;
 pub use vfx::{VfxBudget, VfxStats};

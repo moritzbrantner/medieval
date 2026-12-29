@@ -10,7 +10,7 @@ const [camera, scene, terrain, coreTerrain, gpu, shader, browserBattle, controls
   readFile(new URL("../crates/medieval-renderer/src/terrain.rs", import.meta.url), "utf8"),
   readFile(new URL("../crates/medieval-core/src/terrain.rs", import.meta.url), "utf8"),
   readRustModule("crates/medieval-renderer/src/gpu.rs", "crates/medieval-renderer/src/gpu/"),
-  readFile(new URL("../crates/medieval-renderer/src/battlefield.wgsl", import.meta.url), "utf8"),
+  readFile(new URL("../crates/medieval-renderer/src/shaders/common.wgsl", import.meta.url), "utf8"),
   readRustModule("web-battle-wasm/src/"),
   readRustModule("crates/medieval-controls/src/"),
   readRustModule("src-tauri/src/native_battle/input.rs", "src-tauri/src/native_battle/input/"),
@@ -35,10 +35,8 @@ test("one perspective camera owns projection and viewport rays", () => {
   assert.match(camera, /pub fn viewport_ray\(/);
   assert.match(camera, /pub fn ground_point_from_viewport\(/);
   assert.match(camera, /fn viewport_tangents\(/);
-  assert.match(camera, /fn terrain_ray_hit\(/);
-  assert.match(camera, /fn ray_aabb_entry_distance\(/);
+  assert.match(camera, /fn ground_hit\(/);
   assert.match(camera, /TERRAIN_PICK_EPSILON_MM/);
-  assert.doesNotMatch(camera, /refine_terrain_hit\(|TERRAIN_RAY_MARCH_STEPS/);
   assert.match(camera, /small_battlefield_pan_step_has_ordered_bounds/);
   assert.doesNotMatch(camera, /Camera2d|center_x_mm|center_y_mm|pub zoom:/);
   assert.doesNotMatch(controls, /Camera2d|MIN_CAMERA_ZOOM|MAX_CAMERA_ZOOM/);
@@ -53,12 +51,13 @@ test("one deterministic core terrain contract drives renderer geometry and inter
   assert.match(terrain, /TacticalTerrain/);
   assert.match(terrain, /TACTICAL_TERRAIN_GRID_SIZE/);
   assert.doesNotMatch(terrain, /TERRAIN_MAX_HEIGHT_DIVISOR|fn scaled_boundary|fn terrain_cell_index/);
-  assert.match(scene, /terrain_height_mm\(terrain, battlefield/);
-  assert.match(gpu, /terrain_cell_height_mm/);
-  assert.match(camera, /terrain_height_mm\(terrain, battlefield/);
-  assert.match(camera, /terrain_cell_bounds_mm/);
-  assert.match(camera, /terrain_cell_height_mm/);
-  assert.match(architecture, /cell volume directly/);
+  // One drawn surface, made of core's cell heights, under soldiers, marks, picking and the mesh.
+  assert.match(terrain, /pub\(crate\) struct Ground/);
+  assert.match(terrain, /terrain\.cell_height_mm\(battlefield/);
+  assert.match(scene, /Ground::new\(terrain, battlefield\)/);
+  assert.match(gpu, /Ground::new\(snapshot\.terrain, snapshot\.battlefield\)/);
+  assert.match(camera, /Ground::new\(terrain, battlefield\)/);
+  assert.match(architecture, /one drawn surface/);
   assert.match(architecture, /core-owned/);
   assert.match(architecture, /gameplay-neutral/);
 });
@@ -77,7 +76,6 @@ test("the production renderer consumes the same aspect-safe perspective basis wi
   assert.match(shader, /min\(aspect, 1\.0\)/);
   assert.match(shader, /fn project_world\(/);
   assert.match(shader, /return vec4<f32>/);
-  assert.match(shader, /output\.position = project_world\(world_position\)/);
   assert.doesNotMatch(shader, /center_zoom_elevation|elevation_lift/);
 });
 

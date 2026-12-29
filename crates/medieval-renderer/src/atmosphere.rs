@@ -445,7 +445,7 @@ mod tests {
                 .unwrap_err()
                 .contains("unknown profile")
         );
-        let below = ATMOSPHERE_JSON.replacen("\"elevationDeg\": 12.0", "\"elevationDeg\": -6.0", 1);
+        let below = ATMOSPHERE_JSON.replacen("\"elevationDeg\": 15.0", "\"elevationDeg\": -6.0", 1);
         assert!(
             AtmospherePackage::parse(&below)
                 .unwrap_err()

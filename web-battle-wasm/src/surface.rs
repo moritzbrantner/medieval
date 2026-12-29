@@ -1,6 +1,8 @@
 //! The WebGPU surface of the battle canvas.
 
-use medieval_renderer::{BattleRenderSnapshot, GpuBattleRenderer};
+use medieval_renderer::{
+    ArtPack, BattleRenderSnapshot, GpuBattleRenderer, RenderQuality, wanted_features,
+};
 use web_sys::HtmlCanvasElement;
 
 pub(crate) struct BattleSurface {
@@ -27,6 +29,7 @@ impl BattleSurface {
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
                 label: Some("Medieval browser tactical device"),
+                required_features: wanted_features(adapter.features()),
                 ..Default::default()
             })
             .await
@@ -40,7 +43,8 @@ impl BattleSurface {
             })?;
         surface.configure(&device, &config);
 
-        let renderer = GpuBattleRenderer::new(&device, config.format);
+        let quality = RenderQuality::for_adapter(&adapter.get_info());
+        let renderer = GpuBattleRenderer::new(&device, &queue, config.format, quality);
         Ok(Self {
             canvas,
             surface,
@@ -56,8 +60,17 @@ impl BattleSurface {
         &self.renderer
     }
 
-    /// Draws `snapshot` at the canvas's current size.
-    pub(crate) fn draw(&mut self, snapshot: &BattleRenderSnapshot) -> Result<(), String> {
+    /// Takes a pack of battle art the page has fetched.
+    pub(crate) fn load(&mut self, pack: ArtPack, bytes: &[u8]) -> Result<(), String> {
+        self.renderer.load(pack, bytes)
+    }
+
+    /// Draws `snapshot` at the canvas's current size, `seconds` after some fixed moment.
+    pub(crate) fn draw(
+        &mut self,
+        snapshot: &BattleRenderSnapshot,
+        seconds: f32,
+    ) -> Result<(), String> {
         let width = self.canvas.width().max(1);
         let height = self.canvas.height().max(1);
         if self.config.width != width || self.config.height != height {
@@ -65,8 +78,7 @@ impl BattleSurface {
             self.config.height = height;
             self.surface.configure(&self.device, &self.config);
         }
-        self.renderer
-            .upload_snapshot(&self.device, &self.queue, snapshot);
+        self.renderer.upload_snapshot(snapshot, seconds);
         match self.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(frame) => {
                 self.present(frame);

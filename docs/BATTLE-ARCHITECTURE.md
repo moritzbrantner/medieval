@@ -28,7 +28,7 @@ The tactical core also owns **gameplay proximity and contact eligibility**. Simp
 
 ### `medieval-renderer`
 
-Owns the 3D scene projection and GPU work: perspective camera, world-space render snapshots, viewport rays, terrain mesh/volume projection, soldier instances, selection/order visualization, lighting, depth, culling/LOD, and `wgpu` resources.
+Owns the 3D scene projection and GPU work: perspective camera, world-space render snapshots, viewport rays, terrain mesh projection, kit pieces and their layout, soldier instances, selection/order visualization, lighting and shadows, depth, culling/LOD, and `wgpu` resources.
 
 The current terrain profile is core-owned. `medieval-core::TacticalTerrain` owns deterministic height, cell-boundary, and ground-cover queries; `medieval-renderer` is only a projection adapter for geometry and picking. Elevation is still gameplay-neutral, while forest cover now applies one explicit movement-speed rule in core. Combat, morale, and line-of-sight remain independent of terrain.
 
@@ -73,7 +73,7 @@ Camera3d perspective basis + viewport rays
 
 There is one production renderer and one camera geometry contract. Do not maintain a long-lived 2D renderer, Three.js battle renderer, browser-only gameplay renderer, or adapter-owned projection formula beside it.
 
-The renderer now supplies a presentation-only atmospheric backdrop, a shallow landscape apron beyond the bounded battlefield, deterministic layered conifer silhouettes and contact shadows. These are decorative geometry, not extended legal terrain, forest collision, extra soldiers or combat evidence. For field battles, the opening `Camera3d::frame_armies` view frames the existing formations more closely; the explicit Fit Camera control still restores the full battlefield overview. Sieges continue to open at full-field fit so their walls and objectives remain visible. Browser and desktop use the same renderer and camera construction.
+The renderer also draws the country around the bounded battlefield: hills, woods and rocks, and the road, river and walls running on into it. These are decorative geometry, not extended legal terrain, forest collision, extra soldiers or combat evidence. For field battles, the opening `Camera3d::frame_armies` view frames the existing formations more closely; the explicit Fit Camera control still restores the full battlefield overview. Sieges continue to open at full-field fit so their walls and objectives remain visible. Browser and desktop use the same renderer and camera construction.
 
 ## Pause, simulation speed and tick scheduling
 
@@ -126,7 +126,7 @@ The original tactical preview assumptions have now been removed or contained at 
 | `Camera2d` existed in shared controls | Removed. Semantic controls own a `Camera3d` directly. |
 | Browser used adapter-local affine projection/inverse math | Removed. Visible-unit picking uses `Camera3d::project_world_point`; orders use `ground_point_from_viewport`. |
 | Native input used affine viewport conversion and ground-distance hit radii | Removed. Native drag selection uses projected visible anchors and a click uses the same formation picking as the browser; orders use the same viewport-ray terrain intersection. |
-| Flat renderer ground had no elevation source | Replaced by the core-owned deterministic `TacticalTerrain::HeightFoundationV1` profile. wgpu geometry, unit elevation, camera targeting, viewport picking, and forest projection consume the same contract; forest cover now also feeds an explicit core movement modifier. |
+| Flat renderer ground had no elevation source | Replaced by the core-owned deterministic `TacticalTerrain::HeightFoundationV1` profile. wgpu geometry, unit elevation, camera targeting, viewport picking, and forest projection stand on one drawn surface made of it; forest cover now also feeds an explicit core movement modifier. |
 | `BattlePoint` has two ground axes | Kept. It is deterministic ground-domain state, not a 2D rendering commitment. |
 
 ## Perspective camera contract
@@ -151,16 +151,16 @@ Zoom is a camera dolly operation, not a scalar applied to clip-space geometry. P
 The first terrain slice is intentionally narrow and final-shape compatible:
 
 1. `medieval-core::TacticalTerrain::HeightFoundationV1` owns the deterministic 8×8 elevation and cell-boundary contract.
-2. `medieval-renderer` contains only a thin adapter over that core contract; `GpuBattleRenderer` renders the returned cells through the shared Rust/wgpu instance pipeline.
-3. Soldier world geometry and interaction anchors use the same sampled terrain elevation.
-4. `Camera3d` looks at the elevated terrain target and intersects viewport rays against that same height field.
+2. `medieval-renderer` makes one drawn surface of those cells, `Ground`: a cell has its core height around its middle and eases into its neighbour's across their border, and river cells get a bed and banks. It is presentation only. Rules ask `TacticalTerrain`, never `Ground`.
+3. The terrain mesh, soldiers, interaction anchors, marks and buildings all stand on `Ground`.
+4. `Camera3d` looks at the elevated terrain target and intersects viewport rays against that same surface, so an order lands where the player sees the pointer touch the land.
 5. Browser and native adapters remain unchanged; neither learns terrain math or projection math.
 
-Terrain picking intersects each rendered cell volume directly, including visible height-step faces, and uses a 1 mm renderer-space tolerance only at geometric boundaries so projected battlefield-edge points do not disappear through floating-point roundoff. That tolerance expands only horizontal X/Z cell bounds; elevation bounds remain exact so top-surface intersections do not shift tactical destinations.
+Terrain picking walks the ray to the drawn surface and then halves the last step until it is exact. It uses a 1 mm tolerance only at the battlefield's edges, so projected battlefield-edge points do not disappear through floating-point roundoff.
 
 Deployment legality is also core-owned. `medieval-core` deterministically defines the attacker and defender back-third deployment zones and `TacticalBattle::deploy` rejects initial units outside their side's zone; the [deployment phase](#deployment-phase) then holds whole formation footprints to those zones. Renderers consume those exact zones and may visualize their inner boundaries, but they do not decide legal setup positions. Arbitrary `TacticalBattle::new` construction remains available for deterministic mid-battle fixtures and replay/state reconstruction where deployment-phase validation is not applicable.
 
-Forest cover is the first tactical terrain modifier. `ForestMovementV2` owns six deterministic forest cells. A unit that starts a simulation tick in a forest cell receives half of its normal movement budget for that tick, rounded up; the same rule is applied to normal, pursuit, and routed movement. `TacticalBattle` serializes the terrain profile so replay semantics stay explicit, while legacy battle documents that predate the field default to `HeightFoundationV1`, which remains height-only. The renderer consumes the exact forest cells and draws culled, level-of-detail tree clusters (see Vegetation), but those trees do not own collision or movement rules. Forests currently do not modify combat, morale, line-of-sight, or deployment legality, and elevation itself remains gameplay-neutral.
+Forest cover is the first tactical terrain modifier. `ForestMovementV2` owns six deterministic forest cells. A unit that starts a simulation tick in a forest cell receives half of its normal movement budget for that tick, rounded up; the same rule is applied to normal, pursuit, and routed movement. `TacticalBattle` serializes the terrain profile so replay semantics stay explicit, while legacy battle documents that predate the field default to `HeightFoundationV1`, which remains height-only. The renderer plants trees in the exact forest cells (see Plants), but those trees do not own collision or movement rules. Forests currently do not modify combat, morale, line-of-sight, or deployment legality, and elevation itself remains gameplay-neutral.
 
 ## Next vertical slices
 
@@ -170,7 +170,7 @@ The next work should deepen the same architecture rather than add another compat
 2. Derive chokepoints from explicit movement/pathing legality rather than renderer geometry.
 3. Add explicit orbit/rotation input using the existing yaw/pitch camera state.
 4. Add formation facing so soldier geometry and movement direction can become meaningful in 3D.
-5. Replace primitive soldier cuboids incrementally with asset-tooling-backed meshes/animation while retaining instancing/LOD boundaries.
+5. Give soldiers asset-tooling-backed meshes and animation while retaining instancing/LOD boundaries. The scenery already has them ([Battle art](#battle-art)).
 
 Terrain height and forest cover are authoritative through the explicit deterministic `TacticalTerrain` interface. Hills remain gameplay-neutral; any future hill, river, combat, or line-of-sight effects must land as separate core rules rather than renderer behavior.
 
@@ -482,8 +482,9 @@ it needs no stored state. `TacticalBattle::siege_ladders()` returns the
 `None` outside a siege. Placed ladders serialize as `siegeLadders` and a pending
 order as the unit's `ladderOrder`, both omitted while empty, so battles without
 ladders keep the exact pre-ladder document. Presentation never reads the climb
-time rule; ladder drawing in 3D and opponent-AI ladder use (#128) are
-follow-ups, and withdrawal still needs a traversable gate.
+time rule; `RenderSiegeSnapshot::ladders` copies each placed ladder's area and the
+renderer leans ladders there. Opponent-AI ladder use (#128) is a follow-up, and
+withdrawal still needs a traversable gate.
 
 ## Siege engines
 
@@ -562,8 +563,9 @@ engines keep the exact pre-engine document; a save made mid-reload continues
 identically. Loading clamps stones and reload to the rule bounds and drops
 engines from field battles. The renderer copies the read model into
 `BattleRenderSnapshot::siege_engines` (`RenderSiegeEngine { kind, position,
-ammunition, last_shot_tick }`) and draws a wooden body per engine and a raised
-catapult arm for a moment after `last_shot_tick`; presentation never reads the
+ammunition, last_shot_tick }`) and draws the ram, whose beam swings while it stands
+at a closed gate, and a trebuchet for the catapult, whose arm throws at
+`last_shot_tick` and is wound down before the next shot; presentation never reads the
 range, reload, ammunition or damage rules. Tower integrity, engine destruction
 by enemy fire, opponent-AI engine use and the browser setup UI are out of scope.
 
@@ -695,23 +697,74 @@ candidate and committed atomically. Browser and native adapters submit these
 commands through shared tactical controls: Q/E turns, Shift + right-click moves
 with the current facing on arrival, and the frontage request supplies a width.
 
+### Battle art
+
+What stands on a battlefield comes from [asset-tooling](https://github.com/moritzbrantner/asset-tooling)
+releases. The renderer keeps its own pipelines and reads the kits itself (`art.rs`: a plain tar of glTF
+scenes with KTX2 textures), instead of moving onto `render-engine` like the owner's other games:
+
+- this document gives `medieval-renderer` the battle's GPU work, and the browser acceptance plays it on a
+  software WebGPU adapter, where the page draws a frame in a quarter of a second and `render-engine` needs
+  a second or more;
+- a mass battle needs one thing above all, many cheap posed soldiers in few draws, and the renderer's
+  instancing with a pose palette already does that;
+- the reader is 300 lines, and the browser build stays at 1.2 MB compressed.
+
+`scripts/battle-kits.json` pins the releases by SHA-256 and lists the scenes of each pack.
+`node scripts/stage-battle-kits.mjs` fetches them and writes `web/battle-kits/<pack>.tar`, without the
+largest texture level: the camera never comes close enough to show it. A release that was published anew
+fails there until somebody has looked at it and run the script with `--pin`.
+
+| Pack (`ArtPack`) | Holds | Size | Loaded |
+| --- | --- | ---: | --- |
+| `field` | ground scans, trees, pines, bushes, rocks | 4.6 MB | with the page, while the player chooses an army |
+| `castle` | limestone masonry, gate, trebuchet, ram | 2.2 MB | when a battle has a siege |
+
+The packs are files beside the page, not part of the WebAssembly. `GpuBattleRenderer::missing_art` names
+the packs a snapshot needs; the browser page fetches them, the desktop window takes them from the bundled
+pages, and `GpuBattleRenderer::load` reads them. A pack that does not load is reported to the player and
+leaves the battle playable without those pieces.
+
+`scenery` lays the pieces out from the snapshot. What stands still is laid once and again only when the
+battlefield, the fortifications or the gate's destruction change; engines, gate leaves and banners follow
+every frame.
+
+- **Walls** are laid block by block on the core segments, in courses that step with the ground, with a
+  battered foot, a string course and merlons. The kit's plain blocks are windows of one masonry, so a
+  block's variant follows from its course and place. `PalisadeV1` gets sharpened logs and watchtowers.
+- **The gate** has two leaves that swing open when core opens it. Below 75 % of `gate_integrity` the
+  panels in the middle are split, below 40 % broken; a destroyed gate leaves its timber on the ground.
+- **Objectives** have a ring on the ground that fills with core's progress and a standard in the arms of
+  the side that takes them.
+
+`RenderQuality::for_adapter` picks what a device draws with: four samples a pixel, a 4096-texel shadow map
+fitted to the ground the camera sees and 760 plants around the field, or on a software adapter one sample,
+no shadows and plain shading of the same scene.
+
+`cargo run --release -p medieval-renderer --example battle_capture -- <directory>` draws review pictures
+without a window, and `-- --bench` measures the largest scenarios.
+
+### Marks on the ground
+
+`marks.rs` paints what the player must read: the selected formations' outline, their destination, the
+way every formation faces, the deployment zones while deploying, and the siege objectives. Marks lie on
+the drawn surface and get wider with the camera's distance.
+
 ### Battlefield surface geometry
 
-`TerrainMesh` prepares four-by-four top patches per authoritative terrain cell.
-Every patch retains the core cell's exact elevation and bounds. Only exposed
-cliffs are generated, with recessed middle strata underneath the logical tops;
-shared cliff corners remain sealed. Location/cover palettes and soil shading
-provide surface variation. Camera rays, orders, soldier elevation, cover, and
-passability continue to use `TacticalTerrain` rather than the presentation mesh.
+`TerrainMesh` is one indexed grid on `Ground`: 100 squares along each side of the battlefield and thirteen
+wider rings around it, which rise into hills. The river's water is a mesh of its own that knows its depth.
+Camera rays, orders and soldier elevation use the same `Ground`; cover and passability continue to use
+`TacticalTerrain`.
 
-The GPU caches terrain vertices by battlefield dimensions and the complete
-terrain value. Terrain changes upload through the queue into an unmapped vertex
-buffer, reusing its capacity where possible. This avoids browser limits on
-mapped-at-creation buffers during location changes. Unit movement and selection
-updates do not prepare or upload terrain again.
-The fixed geometry budget is 16,384 vertices / 768 KiB per battlefield, independent
-of soldier count. Representative fixtures cover Mountain Pass, Forest Clearing,
-and River Ford, including non-divisible dimensions and logical top agreement.
+`ground.wgsl` paints it with asset-tooling's scans: grass and straw in broad patches, bare earth, rock
+where it is steep, forest floor, the trodden road with its ruts and the gravel of the river, the last
+three from a cover map of the core cells (`cover_map`).
+
+The GPU prepares terrain once per battlefield and terrain value; unit movement and selection updates do
+not upload it again. The fixed geometry budget is 16,384 vertices / 768 KiB per battlefield, independent
+of soldier count. Fixtures cover Mountain Pass, Forest Clearing, and River Ford, including non-divisible
+dimensions and agreement with the core heights in the middle of every cell.
 
 Run `cargo run -p medieval-renderer --example terrain_fixtures --release` to record
 vertex counts, bytes, and mean preparation time across 1,000 preparations per
@@ -719,46 +772,20 @@ location. `npm run test:e2e:controls` includes screenshots, the geometry budget,
 and physical picking/order checks for all three locations alongside tactical
 control acceptance.
 
-### Vegetation
+### Plants
 
-`VegetationLayer` projects each core forest cell into one cluster of 16
-jittered conifers. Placement, size and tint come from a fixed hash of the cell
-and slot, so the same terrain, battlefield and forest cells always produce the
-same forest. Trees stay inside their cell, carry no collision, and are never
-read back: cover, movement and ranged modifiers keep coming from
-`TacticalTerrain`. The GPU renderer rebuilds the layer only when those inputs
-change.
-
-Each upload frustum-culls whole clusters against the camera (using the last
-rendered viewport aspect) and picks one level of detail per cluster from its
-distance to the eye: under 60 m full trees (trunk and three crown tiers), under
-150 m trunk and one crown, beyond that one widened crown for every fourth tree.
-`GpuBattleRenderer::vegetation_stats` reports the last selection.
-
-Run `cargo run --locked -p medieval-renderer --example vegetation_lod_matrix --release`
-for culling, LOD and instance counts plus mean selection time across close,
-medium, fit and zoomed-out views. Representative output on a 100 × 80 m field:
-
-| Scenario | View | Culled clusters | Drawn trees | Instances (unculled) | Select µs |
-| --- | --- | ---: | ---: | ---: | ---: |
-| Forest Clearing | close | 3 / 6 | 48 / 96 | 192 (384) | 0.8 |
-| Forest Clearing | fit | 0 / 6 | 60 / 96 | 108 (384) | 0.5 |
-| Forest Clearing | zoomed out | 0 / 6 | 24 / 96 | 24 (384) | 0.3 |
-| River Ford (mixed) | close | 4 / 6 | 32 / 96 | 128 (384) | 0.5 |
-| River Ford (mixed) | fit | 0 / 6 | 60 / 96 | 108 (384) | 0.5 |
-| All 64 cells forested | close | 51 / 64 | 208 / 1,024 | 832 (4,096) | 3.2 |
-| All 64 cells forested | medium | 0 / 64 | 1,024 / 1,024 | 2,336 (4,096) | 18.3 |
-| All 64 cells forested | fit | 0 / 64 | 592 / 1,024 | 1,040 (4,096) | 4.3 |
-
-The all-forest row is a stress case beyond any shipped location. Timing is
-advisory; instance counts are the budget evidence.
+`scenery/plants.rs` grows a wood in each core forest cell: nine trees and a few bushes, more in deeper
+cells. Placement, kind, size and tint come from a fixed hash of the cell and slot, so the same terrain and
+battlefield always produce the same forest. Plants stay inside their cell, carry no collision, and are
+never read back: cover, movement and ranged modifiers keep coming from `TacticalTerrain`. The groves
+around the battlefield come from the same hash and stay off it.
 
 ### Lighting and weather profiles
 
 `crates/medieval-renderer/assets/atmosphere/atmosphere.json` defines the
 renderer-owned atmosphere profiles `clear`, `overcast`, `rain`, `dawn` and
 `dusk`: sun direction, colour and intensity, ambient light, sky gradient and
-sun glow, distance fog, and optional rain particles. `medieval-core` never sees
+sun glow, distance fog, and optional rain particles. The sun casts shadows. `medieval-core` never sees
 a profile, so weather is gameplay-neutral; any future weather rule needs its
 own core issue.
 

@@ -38,15 +38,15 @@ for (const location of ["mountainPass", "forestClearing", "riverFord"]) {
 }
 
 
-test("location changes work when mapped terrain allocations are unavailable", async ({ page }) => {
+test("location changes work when mapped allocations are unavailable", async ({ page }) => {
   await page.goto("/battle.html?e2e-controls=1");
   await page.getByRole("button", { name: "Enter battle" }).click();
   await expect(page.locator("html")).toHaveAttribute("data-controls-e2e-ready", "true");
   await page.evaluate(() => {
     const createBuffer = GPUDevice.prototype.createBuffer;
     GPUDevice.prototype.createBuffer = function(descriptor) {
-      if (descriptor.mappedAtCreation && descriptor.label === "Medieval terrain surface and exposed cliffs") {
-        throw new RangeError("mapped terrain allocation unavailable");
+      if (descriptor.mappedAtCreation) {
+        throw new RangeError("mapped allocation unavailable");
       }
       return createBuffer.call(this, descriptor);
     };
@@ -73,9 +73,13 @@ test("weather and lighting profiles are presentation-only and selectable per sce
   const canvas = page.locator("#battle-canvas");
   for (const profile of ["clear", "overcast", "rain", "dawn", "dusk"]) {
     await page.locator("#battle-atmosphere").selectOption(profile);
-    await expect.poll(async () => (await status()).atmosphere.profileId).toBe(profile);
+    // The battlefield's own default can be the chosen profile: only the override shows that the
+    // choice has arrived.
+    await expect.poll(async () => {
+      const { atmosphere, atmosphereOverridden } = await status();
+      return [atmosphere.profileId, atmosphereOverridden, await page.locator("#battle-error").textContent()];
+    }).toEqual([profile, true, ""]);
     const after = await status();
-    expect(after.atmosphereOverridden).toBe(true);
     expect(after.atmosphere.precipitationStreaks).toBe(profile === "rain" ? 900 : 0);
     // Weather never touches battle truth.
     expect(after.tick).toBe(before.tick);

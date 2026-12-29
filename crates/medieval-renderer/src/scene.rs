@@ -2,14 +2,11 @@ use std::collections::BTreeSet;
 
 use medieval_core::{
     BattlePoint, BattleSide, DeploymentZone, FactionPresentation, FlatBattlefield, Formation,
-    RangedShot, SiegeEngineKind, SiegeObjectiveStatus, TacticalBattle, TacticalBattleState,
-    TacticalTerrain, TacticalTerrainCell, UnitKind,
+    RangedShot, SiegeArea, SiegeEngineKind, SiegeObjectiveStatus, SiegeProfile, TacticalBattle,
+    TacticalBattleState, TacticalTerrain, TacticalTerrainCell, UnitKind,
 };
 
-use crate::{
-    AtmospherePackage, AtmosphereProfile, Camera3d,
-    terrain::{GroundHeights, terrain_height_mm},
-};
+use crate::{AtmospherePackage, AtmosphereProfile, Camera3d, terrain::Ground};
 
 const SOLDIER_SPACING_MM: f32 = 900.0;
 const SOLDIER_CENTER_Y_MM: f32 = 900.0;
@@ -21,6 +18,7 @@ pub struct RenderViewState {
     order_preview_units: BTreeSet<String>,
     /// Scenario override of the battlefield's default atmosphere profile.
     atmosphere: Option<&'static AtmosphereProfile>,
+    tick_share: f32,
 }
 
 impl RenderViewState {
@@ -31,7 +29,16 @@ impl RenderViewState {
             selected_units: BTreeSet::new(),
             order_preview_units: BTreeSet::new(),
             atmosphere: None,
+            tick_share: 0.0,
         }
+    }
+
+    /// How much of the next tick has passed, for motion that is smoother than core's ticks.
+    /// Presentation only: the battle stands at its last tick.
+    #[must_use]
+    pub const fn with_tick_share(mut self, share: f32) -> Self {
+        self.tick_share = share.clamp(0.0, 1.0);
+        self
     }
 
     /// Presents `profile` instead of the battlefield location's default.
@@ -125,6 +132,10 @@ pub struct RenderSiegeSnapshot {
     /// and whether the gate is destroyed; siege VFX only project them.
     pub gate_integrity: u16,
     pub gate_destroyed: bool,
+    /// Core's palisade profile: walls of timber instead of stone.
+    pub palisade: bool,
+    /// Where core has a scaling ladder open the wall.
+    pub ladders: Vec<RenderSiegeArea>,
     pub towers: [RenderSiegeTower; 4],
     /// The active objective (core `SiegeBattleState::active_objective`):
     /// the single capture point of a one-objective profile.
@@ -253,6 +264,8 @@ impl RenderUnitInstance {
 #[derive(Clone, Debug, PartialEq)]
 pub struct BattleRenderSnapshot {
     pub tick: u64,
+    /// Share of the next tick that has passed; only effects and motion read it.
+    pub tick_share: f32,
     pub battle_state: TacticalBattleState,
     pub battlefield: FlatBattlefield,
     pub deployment_zones: [DeploymentZone; 2],
@@ -286,14 +299,14 @@ impl BattleRenderSnapshot {
     pub fn capture(battle: &TacticalBattle, view: &RenderViewState) -> Self {
         let battlefield = battle.battlefield();
         let terrain = battle.terrain();
-        let ground = GroundHeights::new(terrain, battlefield);
+        let ground = Ground::new(terrain, battlefield);
         let units = battle
             .units()
             .iter()
             .filter(|unit| !unit.is_destroyed() && !unit.is_escaped())
             .map(|unit| {
                 let terrain_elevation_mm =
-                    terrain_height_mm(terrain, battlefield, unit.position()) as f32;
+                    ground.at(unit.position().x_mm as f32, unit.position().y_mm as f32);
                 RenderUnitInstance {
                     unit_id: unit.id().to_owned(),
                     side: unit.side(),
@@ -327,21 +340,18 @@ impl BattleRenderSnapshot {
             })
             .collect();
         let siege = battle.siege_snapshot().map(|siege| RenderSiegeSnapshot {
-            wall_segments: siege.layout.wall_segments.map(|segment| RenderSiegeArea {
-                min_x_mm: segment.min_x_mm,
-                max_x_mm: segment.max_x_mm,
-                min_y_mm: segment.min_y_mm,
-                max_y_mm: segment.max_y_mm,
-            }),
-            gate: RenderSiegeArea {
-                min_x_mm: siege.layout.gate.min_x_mm,
-                max_x_mm: siege.layout.gate.max_x_mm,
-                min_y_mm: siege.layout.gate.min_y_mm,
-                max_y_mm: siege.layout.gate.max_y_mm,
-            },
+            wall_segments: siege.layout.wall_segments.map(render_area),
+            gate: render_area(siege.layout.gate),
             gate_traversable: siege.gate_state.is_traversable(),
             gate_integrity: siege.gate_integrity,
             gate_destroyed: siege.gate_integrity == 0,
+            palisade: siege.profile == SiegeProfile::PalisadeV1,
+            ladders: battle
+                .siege_ladders()
+                .unwrap_or_default()
+                .into_iter()
+                .map(|ladder| render_area(ladder.area))
+                .collect(),
             towers: {
                 let activity = battle.siege_tower_activity().unwrap_or_default();
                 std::array::from_fn(|index| {
@@ -374,6 +384,7 @@ impl BattleRenderSnapshot {
             .collect();
         Self {
             tick: battle.tick(),
+            tick_share: view.tick_share,
             battle_state: battle.state(),
             battlefield,
             deployment_zones: battle.deployment_zones(),
@@ -408,8 +419,17 @@ impl BattleRenderSnapshot {
     }
 }
 
+const fn render_area(area: SiegeArea) -> RenderSiegeArea {
+    RenderSiegeArea {
+        min_x_mm: area.min_x_mm,
+        max_x_mm: area.max_x_mm,
+        min_y_mm: area.min_y_mm,
+        max_y_mm: area.max_y_mm,
+    }
+}
+
 fn soldier_centers(
-    ground: &GroundHeights,
+    ground: &Ground,
     position: BattlePoint,
     soldiers: u16,
     frontage_slots: u16,
@@ -559,7 +579,7 @@ mod tests {
         let battlefield = FlatBattlefield::new(100_000, 100_000);
         let terrain = TacticalTerrain::battlefield_foundation();
         let centers = soldier_centers(
-            &GroundHeights::new(terrain, battlefield),
+            &Ground::new(terrain, battlefield),
             BattlePoint::new(50_000, 50_000),
             1,
             1,
@@ -567,8 +587,7 @@ mod tests {
         assert_eq!(centers.len(), 1);
         assert_eq!(
             centers[0][1],
-            terrain_height_mm(terrain, battlefield, BattlePoint::new(50_000, 50_000)) as f32
-                + SOLDIER_CENTER_Y_MM
+            Ground::new(terrain, battlefield).at(50_000.0, 50_000.0) + SOLDIER_CENTER_Y_MM
         );
     }
 }

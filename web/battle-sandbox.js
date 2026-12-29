@@ -4,6 +4,8 @@ import init, {
   battle_sandbox_campaign_result,
   battle_sandbox_frame,
   battle_sandbox_ground_viewport,
+  battle_sandbox_load_art,
+  battle_sandbox_missing_art,
   battle_sandbox_pan,
   battle_sandbox_pointer,
   battle_sandbox_quote_army,
@@ -200,6 +202,8 @@ async function beginBattle() {
       locationSelect.value,
     );
     battleStarted = true;
+    stateText.textContent = "Preparing the battlefield…";
+    await loadMissingArt();
     renderStatus(withSelectedAtmosphere(status));
     canvas.focus();
     animationActive = true;
@@ -232,6 +236,8 @@ async function beginCampaignBattle(seed) {
   try {
     const status = await battle_sandbox_start_campaign(canvas.id, JSON.stringify(seed));
     battleStarted = true;
+    stateText.textContent = "Preparing the battlefield…";
+    await loadMissingArt();
     renderStatus(withSelectedAtmosphere(status));
     canvas.focus();
     animationActive = true;
@@ -255,6 +261,31 @@ returnCampaignButton.addEventListener("click", () => {
   battleAudio.silence();
   window.parent.postMessage({ kind: "medieval-campaign-battle-exit" }, window.location.origin);
 });
+
+// The battle's art comes as separate files beside the page; Rust says which ones a battle needs.
+// The land every battle has is fetched while the player still chooses an army.
+const artDownloads = new Map();
+function fetchArt(path) {
+  if (!artDownloads.has(path)) {
+    const download = fetch(new URL(path, document.baseURI)).then((response) => {
+      if (!response.ok) throw new Error(`${path}: ${response.status}`);
+      return response.arrayBuffer();
+    });
+    download.catch(() => artDownloads.delete(path));
+    artDownloads.set(path, download);
+  }
+  return artDownloads.get(path);
+}
+
+async function loadMissingArt() {
+  try {
+    const missing = JSON.parse(battle_sandbox_missing_art());
+    const packs = await Promise.all(missing.map(async (path) => [path, await fetchArt(path)]));
+    for (const [path, bytes] of packs) battle_sandbox_load_art(path, new Uint8Array(bytes));
+  } catch (error) {
+    reportError(`The battlefield's art could not be loaded. ${error}`);
+  }
+}
 
 function syncCanvasSize() {
   const rect = canvas.getBoundingClientRect();
@@ -720,6 +751,7 @@ locationSelect.addEventListener("change", () => {
   clearError();
   try {
     renderStatus(battle_sandbox_set_location(locationSelect.value));
+    loadMissingArt();
     const url = new URL(window.location.href);
     url.searchParams.set("location", locationSelect.value);
     history.replaceState(null, "", url);
@@ -750,6 +782,7 @@ function withSelectedAtmosphere(status) {
 window.addEventListener("resize", syncCanvasSize);
 
 async function start() {
+  fetchArt("battle-kits/field.tar").catch(() => {});
   try {
     await init();
     wasmReady = true;
