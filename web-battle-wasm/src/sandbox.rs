@@ -9,7 +9,7 @@ use medieval_core::{
     BattleSide, BattlefieldLocation, Formation, SIEGE_CAPTURE_MAX_PROGRESS,
     TACTICAL_TICKS_PER_SECOND, TacticalBattle, TacticalBattleState,
 };
-use medieval_renderer::{AtmosphereFixture, AtmosphereProfile, BattleRenderSnapshot};
+use medieval_renderer::{ArtPack, AtmosphereFixture, AtmosphereProfile, BattleRenderSnapshot};
 use web_sys::HtmlCanvasElement;
 
 use crate::{
@@ -31,6 +31,8 @@ pub(crate) struct BrowserSandbox {
     pub(crate) battle: TacticalBattle,
     controls: TacticalControls,
     last_frame_ms: Option<f64>,
+    /// The page's clock at the last frame, which runs on while the battle is paused.
+    clock_ms: f64,
     tick_accumulator: f64,
     pub(crate) paused: bool,
     pub(crate) speed: SimulationSpeed,
@@ -59,6 +61,7 @@ impl BrowserSandbox {
             battle,
             controls,
             last_frame_ms: None,
+            clock_ms: 0.0,
             tick_accumulator: 0.0,
             paused: false,
             speed: SimulationSpeed::default(),
@@ -95,6 +98,7 @@ impl BrowserSandbox {
             return Err("animation timestamp must be finite".to_owned());
         }
         let previous = self.last_frame_ms.replace(timestamp_ms);
+        self.clock_ms = timestamp_ms;
         if self.battle.state() == TacticalBattleState::Deployment {
             // The core runs no tick before the start; wall time spent
             // deploying is not owed to the simulation afterwards.
@@ -201,7 +205,10 @@ impl BrowserSandbox {
     }
 
     pub(crate) fn snapshot(&self) -> BattleRenderSnapshot {
-        let mut view = self.controls.render_view(&self.battle);
+        let mut view = self
+            .controls
+            .render_view(&self.battle)
+            .with_tick_share(self.tick_accumulator as f32);
         if let Some(profile) = self.atmosphere_override {
             view = view.with_atmosphere(profile);
         }
@@ -348,7 +355,27 @@ impl BrowserSandbox {
 
     pub(crate) fn render(&mut self) -> Result<(), String> {
         let snapshot = self.snapshot();
-        self.surface.draw(&snapshot)
+        self.surface
+            .draw(&snapshot, (self.clock_ms / 1_000.0) as f32)
+    }
+
+    /// The packs of art this battle needs that the page has not handed over yet.
+    pub(crate) fn missing_art(&self) -> Vec<&'static str> {
+        self.surface
+            .renderer()
+            .missing_art(&self.snapshot())
+            .into_iter()
+            .map(ArtPack::path)
+            .collect()
+    }
+
+    pub(crate) fn load_art(&mut self, path: &str, bytes: &[u8]) -> Result<(), String> {
+        let pack = ArtPack::ALL
+            .into_iter()
+            .find(|pack| pack.path() == path)
+            .ok_or_else(|| format!("no pack of battle art is called {path}"))?;
+        self.surface.load(pack, bytes)?;
+        self.render()
     }
 }
 

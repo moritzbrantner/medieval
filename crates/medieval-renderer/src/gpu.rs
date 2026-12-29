@@ -1,5 +1,5 @@
-//! The wgpu renderer for one battle: owns the device resources, uploads a
-//! snapshot and draws it. What is drawn is decided in [`scene`].
+//! The wgpu renderer for one battle: owns the device resources, uploads a snapshot and draws it.
+//! What is drawn is decided in [`scene`](self::scene), `scenery` and `marks`.
 
 use std::cell::{Cell, RefCell};
 
@@ -8,37 +8,92 @@ use medieval_core::{FlatBattlefield, TacticalTerrain};
 use wgpu::util::DeviceExt;
 
 mod character;
+mod ground;
 pub(crate) mod material;
+pub(crate) mod models;
 mod pipelines;
 mod scene;
-mod terrain_batch;
+mod shadow;
+pub(crate) mod shapes;
 mod world_instance;
 
 use crate::{
-    AtmospherePackage, AtmosphereProfile, BattleRenderSnapshot, Camera3d, VegetationLayer,
-    VegetationStats,
+    ArtPack, AtmospherePackage, AtmosphereProfile, BattleRenderSnapshot, Camera3d,
     character_assets::{CavalryPackage, CharacterAssetPack, CharacterMeshAsset},
     heraldry::HeraldryPackage,
+    marks::{self, Marks},
+    scenery::{self, Density, StillKey},
     soldier_motion::{POSE_PALETTE_BLOCKS, SoldierRig},
-    vegetation::DEFAULT_VIEWPORT_ASPECT,
+    terrain::Ground,
     vfx::{VfxBudget, VfxStats},
 };
 use character::{CAVALRY_ARCHETYPE, CharacterGpuBatch};
-use pipelines::{
-    DEPTH_FORMAT, create_character_pipeline, create_sky_pipeline, create_terrain_pipeline,
-    create_world_pipeline,
-};
+use ground::GroundBatch;
+use models::{Batches, InstanceBatches, ModelLibrary};
+use pipelines::{DEPTH_FORMAT, PipelineMaker, Pipelines};
 use scene::{GpuSceneInstances, gpu_instances};
-use terrain_batch::TerrainGpuBatch;
+use shadow::{FrameUniform, ShadowMap, frame_uniform};
+pub(crate) use world_instance::GpuWorldInstance;
 use world_instance::create_world_instance_buffer;
-pub(crate) use world_instance::{
-    GpuWorldInstance, SIEGE_ENGINE_ARM_HEIGHT_MM, SIEGE_ENGINE_BODY_HEIGHT_MM,
-    SIEGE_ENGINE_CREW_OFFSET_MM, SIEGE_TOWER_HEIGHT_MM, SIEGE_WALL_HEIGHT_MM,
-};
 
-const CUBE_VERTEX_COUNT: u32 = 36;
 const INITIAL_INSTANCE_CAPACITY: usize = 256;
-const SHADER_SOURCE: &str = include_str!("battlefield.wgsl");
+const BOX_VERTEX_COUNT: u32 = 36;
+const PUFF_VERTEX_COUNT: u32 = 6;
+/// Width over height before the first frame says what it is.
+pub(crate) const DEFAULT_VIEWPORT_ASPECT: f32 = 16.0 / 9.0;
+/// Seconds a gate takes to swing open.
+const GATE_SWING_SECONDS: f32 = 2.4;
+
+const COMMON_SHADER: &str = include_str!("shaders/common.wgsl");
+const SKY_SHADER: &str = include_str!("shaders/sky.wgsl");
+const GROUND_SHADER: &str = include_str!("shaders/ground.wgsl");
+const MODELS_SHADER: &str = include_str!("shaders/models.wgsl");
+const CHARACTERS_SHADER: &str = include_str!("shaders/characters.wgsl");
+const EFFECTS_SHADER: &str = include_str!("shaders/effects.wgsl");
+
+/// What a device draws with, by what it can afford.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct RenderQuality {
+    /// Samples a pixel: 4 smooths edges, 1 does not.
+    pub samples: u32,
+    /// Texels along each side of the sun's shadow map; 0 draws no shadows.
+    pub shadow_size: u32,
+    /// One texture sample where others take many, and no relief.
+    pub plain: bool,
+    /// Plants and rocks beyond the battlefield.
+    pub surroundings: u32,
+}
+
+impl RenderQuality {
+    pub const FULL: Self = Self {
+        samples: 4,
+        shadow_size: 4_096,
+        plain: false,
+        surroundings: 760,
+    };
+    /// For adapters that draw on the processor.
+    pub const SOFTWARE: Self = Self {
+        samples: 1,
+        shadow_size: 0,
+        plain: true,
+        surroundings: 28,
+    };
+
+    #[must_use]
+    pub fn for_adapter(info: &wgpu::AdapterInfo) -> Self {
+        if info.device_type == wgpu::DeviceType::Cpu {
+            Self::SOFTWARE
+        } else {
+            Self::FULL
+        }
+    }
+}
+
+/// The device features the renderer uses where an adapter has them.
+#[must_use]
+pub fn wanted_features(adapter: wgpu::Features) -> wgpu::Features {
+    adapter & wgpu::Features::TEXTURE_COMPRESSION_BC
+}
 
 #[repr(C)]
 #[derive(Copy, Clone, Debug, PartialEq, Pod, Zeroable)]
@@ -54,76 +109,126 @@ impl CameraUniform {
         camera: Camera3d,
         battlefield: FlatBattlefield,
         terrain: TacticalTerrain,
-        viewport_width: u32,
-        viewport_height: u32,
+        aspect: f32,
     ) -> Self {
         let projection = camera.projection_on_terrain(battlefield, terrain);
-        let aspect = viewport_width.max(1) as f32 / viewport_height.max(1) as f32;
+        let with = |[x, y, z]: [f32; 3], w: f32| [x, y, z, w];
         Self {
-            eye_near: [
-                projection.eye_mm[0],
-                projection.eye_mm[1],
-                projection.eye_mm[2],
-                projection.near_mm,
-            ],
-            right_tan_half_fov: [
-                projection.right[0],
-                projection.right[1],
-                projection.right[2],
-                projection.tan_half_fov_y,
-            ],
-            up_aspect: [projection.up[0], projection.up[1], projection.up[2], aspect],
-            forward_far: [
-                projection.forward[0],
-                projection.forward[1],
-                projection.forward[2],
-                projection.far_mm,
-            ],
+            eye_near: with(projection.eye_mm, projection.near_mm),
+            right_tan_half_fov: with(projection.right, projection.tan_half_fov_y),
+            up_aspect: with(projection.up, aspect),
+            forward_far: with(projection.forward, projection.far_mm),
         }
     }
 }
 
-struct DepthTarget {
+struct Targets {
     width: u32,
     height: u32,
-    _texture: wgpu::Texture,
-    view: wgpu::TextureView,
+    depth: wgpu::TextureView,
+    /// Several samples a pixel, resolved into the frame.
+    color: Option<wgpu::TextureView>,
+}
+
+/// A vertex buffer that grows with what it holds.
+struct Stream {
+    label: &'static str,
+    usage: wgpu::BufferUsages,
+    buffer: wgpu::Buffer,
+    capacity: usize,
+}
+
+impl Stream {
+    fn new(device: &wgpu::Device, label: &'static str, usage: wgpu::BufferUsages) -> Self {
+        let usage = usage | wgpu::BufferUsages::COPY_DST;
+        Self {
+            label,
+            usage,
+            buffer: Self::buffer(device, label, usage, 256),
+            capacity: 256,
+        }
+    }
+
+    fn buffer(
+        device: &wgpu::Device,
+        label: &str,
+        usage: wgpu::BufferUsages,
+        size: usize,
+    ) -> wgpu::Buffer {
+        device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some(label),
+            size: size as wgpu::BufferAddress,
+            usage,
+            mapped_at_creation: false,
+        })
+    }
+
+    fn write(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, bytes: &[u8]) {
+        if bytes.len() > self.capacity {
+            self.capacity = bytes.len().next_power_of_two();
+            self.buffer = Self::buffer(device, self.label, self.usage, self.capacity);
+        }
+        if !bytes.is_empty() {
+            queue.write_buffer(&self.buffer, 0, bytes);
+        }
+    }
 }
 
 pub struct GpuBattleRenderer {
     device: wgpu::Device,
-    queue: Option<wgpu::Queue>,
-    sky_pipeline: wgpu::RenderPipeline,
-    pipeline: wgpu::RenderPipeline,
-    character_pipeline: wgpu::RenderPipeline,
-    terrain_pipeline: wgpu::RenderPipeline,
-    terrain_batch: TerrainGpuBatch,
+    queue: wgpu::Queue,
+    target_format: wgpu::TextureFormat,
+    quality: RenderQuality,
+    pipelines: Pipelines,
+    globals: wgpu::BindGroup,
+    caster_globals: wgpu::BindGroup,
     camera_buffer: wgpu::Buffer,
-    _palette_buffer: wgpu::Buffer,
     atmosphere_buffer: wgpu::Buffer,
+    frame_buffer: wgpu::Buffer,
+    shadow_map: ShadowMap,
+    targets: RefCell<Option<Targets>>,
     atmosphere: &'static AtmosphereProfile,
-    camera_bind_group: wgpu::BindGroup,
-    instance_buffer: wgpu::Buffer,
-    instance_capacity: usize,
-    world_instance_count: u32,
+
+    library: ModelLibrary,
+    loaded: Vec<ArtPack>,
+    ground: GroundBatch,
+    still_key: Option<StillKey>,
+    still: InstanceBatches,
+    moving_batches: Batches,
+    moving: InstanceBatches,
+    marks: Marks,
+    mark_vertices: Stream,
+    mark_indices: Stream,
+
+    /// Boxes first, then puffs.
+    effect_buffer: wgpu::Buffer,
+    effect_capacity: usize,
+    box_count: u32,
+    puff_count: u32,
     character_batches: [CharacterGpuBatch; 3],
     rigs: [SoldierRig; 3],
     heraldry: HeraldryPackage,
     cavalry_package: CavalryPackage,
+    /// Instance buffers reused by every snapshot upload.
+    instances: GpuSceneInstances,
     instance_count: u32,
+
+    snapshot: Option<Seen>,
+    seconds: f32,
+    /// How far the gate has swung, 0 to 1.
+    gate_open: f32,
+    vfx_budget: VfxBudget,
+    vfx_stats: VfxStats,
+    /// Width over height of the last rendered target, for the next upload.
+    viewport_aspect: Cell<f32>,
+}
+
+/// What drawing needs of the last snapshot.
+#[derive(Clone, Copy)]
+struct Seen {
     camera: Camera3d,
     battlefield: FlatBattlefield,
     terrain: TacticalTerrain,
-    depth_target: RefCell<Option<DepthTarget>>,
-    vegetation: VegetationLayer,
-    /// Instance buffers reused by every snapshot upload.
-    instances: GpuSceneInstances,
-    vegetation_stats: VegetationStats,
-    vfx_budget: VfxBudget,
-    vfx_stats: VfxStats,
-    /// Width over height of the last rendered target; frustum culling of
-    /// vegetation and VFX uses it on the next upload.
-    viewport_aspect: Cell<f32>,
 }
 
 impl GpuBattleRenderer {
@@ -135,122 +240,130 @@ impl GpuBattleRenderer {
         a: 1.0,
     };
 
+    /// A renderer without art: [`Self::load`] hands it the packs a battle needs.
     #[must_use]
-    pub fn new(device: &wgpu::Device, target_format: wgpu::TextureFormat) -> Self {
+    pub fn new(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        target_format: wgpu::TextureFormat,
+        quality: RenderQuality,
+    ) -> Self {
         let assets = CharacterAssetPack::load()
             .expect("packaged Medieval character assets must satisfy their checked-in contract");
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("Medieval 3D tactical battlefield shader"),
-            source: wgpu::ShaderSource::Wgsl(SHADER_SOURCE.into()),
-        });
-        let camera_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("Medieval 3D tactical camera layout"),
+        let uniform = |binding| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        };
+        let globals_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("Medieval battle globals"),
             entries: &[
+                uniform(0),
+                uniform(1),
+                uniform(2),
+                uniform(3),
                 wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    // Fragments read the eye for fog and the view basis for
-                    // the sky.
-                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
+                    binding: 4,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Depth,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
                     },
                     count: None,
                 },
                 wgpu::BindGroupLayoutEntry {
-                    binding: 1,
+                    binding: 5,
                     visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 2,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
                     count: None,
                 },
             ],
         });
-        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("Medieval 3D tactical pipeline layout"),
-            bind_group_layouts: &[Some(&camera_layout)],
-            immediate_size: 0,
+        let caster_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("Medieval shadow caster globals"),
+            entries: &[uniform(0), uniform(3)],
         });
-        let battlefield = FlatBattlefield::new(1, 1);
-        let terrain = TacticalTerrain::battlefield_foundation();
-        let camera = Camera3d::fit(battlefield);
-        let camera_uniform = CameraUniform::from_camera(camera, battlefield, terrain, 1, 1);
-        let camera_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("Medieval 3D tactical camera uniform"),
-            contents: bytemuck::bytes_of(&camera_uniform),
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-        });
-        let palette_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("Medieval character palette uniform"),
-            contents: bytemuck::bytes_of(&assets.palette),
-            usage: wgpu::BufferUsages::UNIFORM,
-        });
-        let atmosphere = AtmospherePackage::packaged().default_for(terrain.location());
-        let atmosphere_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("Medieval battlefield atmosphere uniform"),
-            contents: bytemuck::bytes_of(&atmosphere.uniform()),
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-        });
-        let camera_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("Medieval 3D tactical camera, palette and atmosphere bind group"),
-            layout: &camera_layout,
+        let atmosphere = AtmospherePackage::packaged()
+            .default_for(TacticalTerrain::battlefield_foundation().location());
+        let buffer = |label, contents: &[u8]| {
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some(label),
+                contents,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            })
+        };
+        let camera_buffer = buffer(
+            "Medieval battle camera",
+            bytemuck::bytes_of(&CameraUniform::zeroed()),
+        );
+        let palette_buffer = buffer(
+            "Medieval heraldry palette",
+            bytemuck::bytes_of(&assets.palette),
+        );
+        let atmosphere_buffer = buffer(
+            "Medieval battle atmosphere",
+            bytemuck::bytes_of(&atmosphere.uniform()),
+        );
+        let frame_buffer = buffer(
+            "Medieval battle frame",
+            bytemuck::bytes_of(&FrameUniform::zeroed()),
+        );
+        let shadow_map = ShadowMap::new(device, quality.shadow_size.max(1));
+        fn entry(binding: u32, buffer: &wgpu::Buffer) -> wgpu::BindGroupEntry<'_> {
+            wgpu::BindGroupEntry {
+                binding,
+                resource: buffer.as_entire_binding(),
+            }
+        }
+        let globals = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Medieval battle globals"),
+            layout: &globals_layout,
             entries: &[
+                entry(0, &camera_buffer),
+                entry(1, &palette_buffer),
+                entry(2, &atmosphere_buffer),
+                entry(3, &frame_buffer),
                 wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: camera_buffer.as_entire_binding(),
+                    binding: 4,
+                    resource: wgpu::BindingResource::TextureView(&shadow_map.view),
                 },
                 wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: palette_buffer.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: atmosphere_buffer.as_entire_binding(),
+                    binding: 5,
+                    resource: wgpu::BindingResource::Sampler(&shadow_map.sampler),
                 },
             ],
         });
-        let instance_buffer = create_world_instance_buffer(device, INITIAL_INSTANCE_CAPACITY);
-        let sky_pipeline = create_sky_pipeline(device, target_format, &pipeline_layout, &shader);
-        let pipeline = create_world_pipeline(device, target_format, &pipeline_layout, &shader);
+        let caster_globals = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Medieval shadow caster globals"),
+            layout: &caster_layout,
+            entries: &[entry(0, &camera_buffer), entry(3, &frame_buffer)],
+        });
         let pose_layout_entries: [wgpu::BindGroupLayoutEntry; POSE_PALETTE_BLOCKS] =
             std::array::from_fn(|block| wgpu::BindGroupLayoutEntry {
-                binding: block as u32,
                 visibility: wgpu::ShaderStages::VERTEX,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
+                ..uniform(block as u32)
             });
         let pose_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Medieval character animation pose layout"),
             entries: &pose_layout_entries,
         });
-        let character_pipeline_layout =
-            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                label: Some("Medieval character pipeline layout"),
-                bind_group_layouts: &[Some(&camera_layout), Some(&pose_layout)],
-                immediate_size: 0,
-            });
-        let character_pipeline =
-            create_character_pipeline(device, target_format, &character_pipeline_layout, &shader);
-        let terrain_pipeline =
-            create_terrain_pipeline(device, target_format, &pipeline_layout, &shader);
+        let library = ModelLibrary::new(device, queue);
+        let ground = GroundBatch::new(device);
+        let pipelines = PipelineMaker {
+            device,
+            target_format,
+            samples: quality.samples,
+            plain: quality.plain,
+            globals: &globals_layout,
+            caster_globals: &caster_layout,
+        }
+        .make(library.layout(), ground.layout(), &pose_layout);
         let character_batch = |label, mesh: &CharacterMeshAsset| {
             CharacterGpuBatch::new(
                 device,
@@ -265,85 +378,167 @@ impl GpuBattleRenderer {
             character_batch("Medieval archer mesh", &assets.archer),
             character_batch("Medieval cavalry mesh", &assets.cavalry),
         ];
-        let rigs = assets.rigs();
         Self {
             device: device.clone(),
-            queue: None,
-            sky_pipeline,
-            pipeline,
-            character_pipeline,
-            terrain_pipeline,
-            terrain_batch: TerrainGpuBatch::new(device),
+            queue: queue.clone(),
+            target_format,
+            quality,
+            pipelines,
+            globals,
+            caster_globals,
             camera_buffer,
-            _palette_buffer: palette_buffer,
             atmosphere_buffer,
+            frame_buffer,
+            shadow_map,
+            targets: RefCell::new(None),
             atmosphere,
-            camera_bind_group,
-            instance_buffer,
-            instance_capacity: INITIAL_INSTANCE_CAPACITY,
-            world_instance_count: 0,
+            library,
+            loaded: Vec::new(),
+            ground,
+            still_key: None,
+            still: InstanceBatches::new(device, "Medieval still scenery"),
+            moving_batches: Batches::default(),
+            moving: InstanceBatches::new(device, "Medieval moving pieces"),
+            marks: Marks::default(),
+            mark_vertices: Stream::new(device, "Medieval ground marks", wgpu::BufferUsages::VERTEX),
+            mark_indices: Stream::new(
+                device,
+                "Medieval ground mark indices",
+                wgpu::BufferUsages::INDEX,
+            ),
+            effect_buffer: create_world_instance_buffer(device, INITIAL_INSTANCE_CAPACITY),
+            effect_capacity: INITIAL_INSTANCE_CAPACITY,
+            box_count: 0,
+            puff_count: 0,
             character_batches,
-            rigs,
+            rigs: assets.rigs(),
             heraldry: assets.heraldry.clone(),
             cavalry_package: assets.cavalry_package.clone(),
-            instance_count: 0,
-            camera,
-            battlefield,
-            terrain,
-            depth_target: RefCell::new(None),
-            vegetation: VegetationLayer::project(terrain, battlefield, &[]),
             instances: GpuSceneInstances::default(),
-            vegetation_stats: VegetationStats::default(),
+            instance_count: 0,
+            snapshot: None,
+            seconds: 0.0,
+            gate_open: 0.0,
             vfx_budget: VfxBudget::default(),
             vfx_stats: VfxStats::default(),
             viewport_aspect: Cell::new(DEFAULT_VIEWPORT_ASPECT),
         }
     }
 
-    pub fn upload_snapshot(
-        &mut self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        snapshot: &BattleRenderSnapshot,
-    ) {
-        self.terrain_batch
-            .upload(device, queue, snapshot.terrain, snapshot.battlefield);
-        if !self.vegetation.matches(
-            snapshot.terrain,
-            snapshot.battlefield,
-            &snapshot.forest_cells,
-        ) {
-            self.vegetation = VegetationLayer::project(
-                snapshot.terrain,
-                snapshot.battlefield,
-                &snapshot.forest_cells,
-            );
+    /// The packs `snapshot` needs that are not loaded yet.
+    #[must_use]
+    pub fn missing_art(&self, snapshot: &BattleRenderSnapshot) -> Vec<ArtPack> {
+        scenery::packs(snapshot)
+            .into_iter()
+            .filter(|pack| !self.loaded.contains(pack))
+            .collect()
+    }
+
+    /// Hands over a pack's bytes. A pack that is already there is left as it is.
+    ///
+    /// # Errors
+    ///
+    /// If the bytes are not that pack; the renderer keeps what it had.
+    pub fn load(&mut self, pack: ArtPack, tar: &[u8]) -> Result<(), String> {
+        if self.loaded.contains(&pack) {
+            return Ok(());
         }
+        self.library
+            .load(&self.device, &self.queue, tar)
+            .and_then(|()| {
+                self.ground
+                    .dress(&self.device, &self.queue, self.library.art())
+            })
+            .map_err(|error| format!("{}: {error}", pack.path()))?;
+        self.loaded.push(pack);
+        self.still_key = None;
+        Ok(())
+    }
+
+    /// Takes the battle as it is now. `seconds` is a clock for wind, water and other motion that
+    /// goes on while the battle is paused; it only has to run forward.
+    pub fn upload_snapshot(&mut self, snapshot: &BattleRenderSnapshot, seconds: f32) {
+        let (device, queue) = (&self.device, &self.queue);
+        let elapsed = (seconds - self.seconds).clamp(0.0, 0.25);
+        self.seconds = seconds;
+        let ground = Ground::new(snapshot.terrain, snapshot.battlefield);
+        let aspect = self.viewport_aspect.get();
+        self.ground
+            .upload(device, queue, snapshot.terrain, snapshot.battlefield);
+
+        let key = StillKey::of(snapshot, self.loaded.len());
+        if self.still_key.as_ref() != Some(&key) {
+            let mut batches = Batches::default();
+            let density = Density {
+                surroundings: self.quality.surroundings,
+            };
+            scenery::lay_still(
+                snapshot,
+                &ground,
+                &self.library.catalog,
+                density,
+                &mut batches,
+            );
+            self.still.upload(device, queue, &batches);
+            // Another battle begins with its gate as core has it.
+            if self
+                .still_key
+                .as_ref()
+                .is_none_or(|before| !before.same_battlefield(&key))
+            {
+                self.gate_open = f32::from(u8::from(gate_is_open(snapshot)));
+            }
+            self.still_key = Some(key);
+        }
+        let swing = elapsed / GATE_SWING_SECONDS;
+        self.gate_open = if gate_is_open(snapshot) {
+            (self.gate_open + swing).min(1.0)
+        } else {
+            (self.gate_open - swing).max(0.0)
+        };
+        let heraldry = self.heraldry.side_codes(&snapshot.side_presentation);
+        self.moving_batches.clear();
+        scenery::lay_moving(
+            snapshot,
+            &ground,
+            &self.library.catalog,
+            heraldry,
+            self.gate_open,
+            &mut self.moving_batches,
+        );
+        self.moving.upload(device, queue, &self.moving_batches);
+        marks::paint(snapshot, &ground, &mut self.marks);
+        self.mark_vertices
+            .write(device, queue, bytemuck::cast_slice(&self.marks.vertices));
+        self.mark_indices
+            .write(device, queue, bytemuck::cast_slice(&self.marks.indices));
+
         let mut instances = std::mem::take(&mut self.instances);
         gpu_instances(
             snapshot,
+            &ground,
             &self.rigs,
-            &self.heraldry,
-            &self.vegetation,
-            self.viewport_aspect.get(),
+            heraldry,
+            aspect,
             self.vfx_budget,
             &mut instances,
         );
-        self.vegetation_stats = instances.vegetation;
         self.vfx_stats = instances.vfx;
-        if instances.world.len() > self.instance_capacity {
-            self.instance_capacity = instances.world.len().next_power_of_two();
-            self.instance_buffer = create_world_instance_buffer(device, self.instance_capacity);
+        let effects = instances.boxes.len() + instances.puffs.len();
+        if effects > self.effect_capacity {
+            self.effect_capacity = effects.next_power_of_two();
+            self.effect_buffer = create_world_instance_buffer(device, self.effect_capacity);
         }
-        if !instances.world.is_empty() {
-            queue.write_buffer(
-                &self.instance_buffer,
-                0,
-                bytemuck::cast_slice(&instances.world),
-            );
+        let mut offset = 0;
+        for part in [&instances.boxes, &instances.puffs] {
+            let bytes: &[u8] = bytemuck::cast_slice(part);
+            if !bytes.is_empty() {
+                queue.write_buffer(&self.effect_buffer, offset, bytes);
+            }
+            offset += bytes.len() as wgpu::BufferAddress;
         }
-        self.world_instance_count = u32::try_from(instances.world.len())
-            .expect("3D tactical world instance count fits in u32");
+        self.box_count = instances.boxes.len() as u32;
+        self.puff_count = instances.puffs.len() as u32;
         for (batch, character_instances) in self
             .character_batches
             .iter_mut()
@@ -352,16 +547,19 @@ impl GpuBattleRenderer {
             batch.upload(device, queue, character_instances);
         }
         self.instances = instances;
-        self.instance_count = self.world_instance_count
-            + u32::from(self.terrain_batch.vertex_count > 0)
+        self.instance_count = self.box_count
+            + self.puff_count
+            + self.moving_batches.len() as u32
             + self
                 .character_batches
                 .iter()
                 .map(|batch| batch.instance_count)
                 .sum::<u32>();
-        self.camera = snapshot.camera;
-        self.battlefield = snapshot.battlefield;
-        self.terrain = snapshot.terrain;
+        self.snapshot = Some(Seen {
+            camera: snapshot.camera,
+            battlefield: snapshot.battlefield,
+            terrain: snapshot.terrain,
+        });
         if !std::ptr::eq(self.atmosphere, snapshot.atmosphere) {
             self.atmosphere = snapshot.atmosphere;
             queue.write_buffer(
@@ -370,9 +568,19 @@ impl GpuBattleRenderer {
                 bytemuck::bytes_of(&self.atmosphere.uniform()),
             );
         }
-        self.queue = Some(queue.clone());
+        let frame = frame_uniform(
+            snapshot,
+            &ground,
+            aspect,
+            seconds,
+            self.shadow_map.size,
+            self.target_format.is_srgb(),
+            self.quality.samples > 1,
+        );
+        queue.write_buffer(&self.frame_buffer, 0, bytemuck::bytes_of(&frame));
     }
 
+    /// Draws the last uploaded snapshot into `target`.
     pub fn render(
         &self,
         encoder: &mut wgpu::CommandEncoder,
@@ -382,71 +590,137 @@ impl GpuBattleRenderer {
         let texture = target.texture();
         let width = texture.width().max(1);
         let height = texture.height().max(1);
-        self.viewport_aspect.set(width as f32 / height as f32);
-        self.queue
-            .as_ref()
-            .expect("a tactical snapshot is uploaded before rendering")
-            .write_buffer(
-                &self.camera_buffer,
-                0,
-                bytemuck::bytes_of(&CameraUniform::from_camera(
-                    self.camera,
-                    self.battlefield,
-                    self.terrain,
-                    width,
-                    height,
-                )),
-            );
-
-        let mut depth_target = self.depth_target.borrow_mut();
-        if depth_target
-            .as_ref()
-            .is_none_or(|depth| depth.width != width || depth.height != height)
-        {
-            *depth_target = Some(create_depth_target(&self.device, width, height));
+        let aspect = width as f32 / height as f32;
+        self.viewport_aspect.set(aspect);
+        let seen = self
+            .snapshot
+            .expect("a tactical snapshot is uploaded before rendering");
+        self.queue.write_buffer(
+            &self.camera_buffer,
+            0,
+            bytemuck::bytes_of(&CameraUniform::from_camera(
+                seen.camera,
+                seen.battlefield,
+                seen.terrain,
+                aspect,
+            )),
+        );
+        if self.quality.shadow_size > 0 {
+            self.draw_shadows(encoder);
         }
-        let depth_view = &depth_target
+
+        let mut targets = self.targets.borrow_mut();
+        if targets
             .as_ref()
-            .expect("depth target exists before the render pass")
-            .view;
-        let color_attachments = [Some(wgpu::RenderPassColorAttachment {
-            view: target,
-            depth_slice: None,
-            resolve_target: None,
-            ops: wgpu::Operations {
-                load: wgpu::LoadOp::Clear(clear_color),
-                store: wgpu::StoreOp::Store,
-            },
-        })];
-        let depth_stencil_attachment = Some(wgpu::RenderPassDepthStencilAttachment {
-            view: depth_view,
-            depth_ops: Some(wgpu::Operations {
-                load: wgpu::LoadOp::Clear(1.0),
-                store: wgpu::StoreOp::Store,
-            }),
-            stencil_ops: None,
-        });
+            .is_none_or(|targets| targets.width != width || targets.height != height)
+        {
+            *targets = Some(self.create_targets(width, height));
+        }
+        let targets = targets.as_ref().expect("targets exist before the pass");
+        let (view, resolve_target) = match &targets.color {
+            Some(color) => (color, Some(target)),
+            None => (target, None),
+        };
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("Medieval 3D tactical render pass"),
-            color_attachments: &color_attachments,
-            depth_stencil_attachment,
+            label: Some("Medieval battle"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view,
+                depth_slice: None,
+                resolve_target,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(clear_color),
+                    store: if resolve_target.is_some() {
+                        wgpu::StoreOp::Discard
+                    } else {
+                        wgpu::StoreOp::Store
+                    },
+                },
+            })],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: &targets.depth,
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(1.0),
+                    store: wgpu::StoreOp::Discard,
+                }),
+                stencil_ops: None,
+            }),
             timestamp_writes: None,
             occlusion_query_set: None,
             multiview_mask: None,
         });
-        pass.set_bind_group(0, &self.camera_bind_group, &[]);
-        pass.set_pipeline(&self.sky_pipeline);
+        pass.set_bind_group(0, &self.globals, &[]);
+        pass.set_pipeline(&self.pipelines.sky);
         pass.draw(0..3, 0..1);
-        if self.terrain_batch.vertex_count > 0 {
-            pass.set_pipeline(&self.terrain_pipeline);
-            pass.set_vertex_buffer(0, self.terrain_batch.vertex_buffer.slice(..));
-            pass.draw(0..self.terrain_batch.vertex_count, 0..1);
-        }
-        pass.set_pipeline(&self.pipeline);
-        pass.set_vertex_buffer(0, self.instance_buffer.slice(..));
-        pass.draw(0..CUBE_VERTEX_COUNT, 0..self.world_instance_count);
 
-        pass.set_pipeline(&self.character_pipeline);
+        pass.set_pipeline(&self.pipelines.models);
+        for batches in [&self.still, &self.moving] {
+            batches.draw(&mut pass, &self.library, false, true);
+        }
+        pass.set_pipeline(&self.pipelines.characters);
+        self.draw_characters(&mut pass);
+        if self.box_count > 0 {
+            pass.set_pipeline(&self.pipelines.boxes);
+            pass.set_vertex_buffer(0, self.effect_buffer.slice(..));
+            pass.draw(0..BOX_VERTEX_COUNT, 0..self.box_count);
+        }
+        pass.set_pipeline(&self.pipelines.leaves);
+        for batches in [&self.still, &self.moving] {
+            batches.draw(&mut pass, &self.library, true, true);
+        }
+        pass.set_pipeline(&self.pipelines.land);
+        self.ground.draw_land(&mut pass);
+        pass.set_pipeline(&self.pipelines.water);
+        self.ground.draw_water(&mut pass);
+        if !self.marks.indices.is_empty() {
+            pass.set_pipeline(&self.pipelines.marks);
+            pass.set_vertex_buffer(0, self.mark_vertices.buffer.slice(..));
+            pass.set_index_buffer(
+                self.mark_indices.buffer.slice(..),
+                wgpu::IndexFormat::Uint32,
+            );
+            pass.draw_indexed(0..self.marks.indices.len() as u32, 0, 0..1);
+        }
+        if self.puff_count > 0 {
+            pass.set_pipeline(&self.pipelines.puffs);
+            pass.set_vertex_buffer(0, self.effect_buffer.slice(..));
+            pass.draw(
+                0..PUFF_VERTEX_COUNT,
+                self.box_count..self.box_count + self.puff_count,
+            );
+        }
+    }
+
+    fn draw_shadows(&self, encoder: &mut wgpu::CommandEncoder) {
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("Medieval sun shadows"),
+            color_attachments: &[],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: &self.shadow_map.view,
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(1.0),
+                    store: wgpu::StoreOp::Store,
+                }),
+                stencil_ops: None,
+            }),
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        pass.set_bind_group(0, &self.caster_globals, &[]);
+        for (pipeline, cutout) in [
+            (&self.pipelines.model_shadows, false),
+            (&self.pipelines.leaf_shadows, true),
+        ] {
+            pass.set_pipeline(pipeline);
+            for batches in [&self.still, &self.moving] {
+                batches.draw(&mut pass, &self.library, cutout, true);
+            }
+        }
+        pass.set_pipeline(&self.pipelines.character_shadows);
+        self.draw_characters(&mut pass);
+    }
+
+    fn draw_characters(&self, pass: &mut wgpu::RenderPass<'_>) {
         for batch in &self.character_batches {
             if batch.instance_count == 0 {
                 continue;
@@ -458,9 +732,38 @@ impl GpuBattleRenderer {
         }
     }
 
+    fn create_targets(&self, width: u32, height: u32) -> Targets {
+        let texture = |label, format, sample_count| {
+            self.device
+                .create_texture(&wgpu::TextureDescriptor {
+                    label: Some(label),
+                    size: wgpu::Extent3d {
+                        width,
+                        height,
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count,
+                    dimension: wgpu::TextureDimension::D2,
+                    format,
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                    view_formats: &[],
+                })
+                .create_view(&wgpu::TextureViewDescriptor::default())
+        };
+        let samples = self.quality.samples;
+        Targets {
+            width,
+            height,
+            depth: texture("Medieval battle depth", DEPTH_FORMAT, samples),
+            color: (samples > 1)
+                .then(|| texture("Medieval battle samples", self.target_format, samples)),
+        }
+    }
+
     #[must_use]
-    pub const fn terrain_vertex_count(&self) -> u32 {
-        self.terrain_batch.vertex_count
+    pub fn terrain_vertex_count(&self) -> u32 {
+        self.ground.vertex_count()
     }
 
     /// The package drawing core `Knights` units in this renderer.
@@ -473,12 +776,6 @@ impl GpuBattleRenderer {
     #[must_use]
     pub const fn cavalry_instance_count(&self) -> u32 {
         self.character_batches[CAVALRY_ARCHETYPE].instance_count
-    }
-
-    /// Vegetation culling and level-of-detail work of the last upload.
-    #[must_use]
-    pub const fn vegetation_stats(&self) -> VegetationStats {
-        self.vegetation_stats
     }
 
     /// Battle VFX selection of the last upload.
@@ -499,34 +796,18 @@ impl GpuBattleRenderer {
         self.atmosphere
     }
 
+    /// What the last snapshot drew besides the still scenery.
     #[must_use]
     pub const fn instance_count(&self) -> u32 {
         self.instance_count
     }
 }
 
-fn create_depth_target(device: &wgpu::Device, width: u32, height: u32) -> DepthTarget {
-    let texture = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("Medieval 3D tactical depth texture"),
-        size: wgpu::Extent3d {
-            width,
-            height,
-            depth_or_array_layers: 1,
-        },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: DEPTH_FORMAT,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-        view_formats: &[],
-    });
-    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-    DepthTarget {
-        width,
-        height,
-        _texture: texture,
-        view,
-    }
+fn gate_is_open(snapshot: &BattleRenderSnapshot) -> bool {
+    snapshot
+        .siege
+        .as_ref()
+        .is_some_and(|siege| siege.gate_traversable)
 }
 
 #[cfg(test)]

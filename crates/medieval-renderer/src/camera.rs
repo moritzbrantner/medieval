@@ -1,8 +1,6 @@
 use medieval_core::{BattlePoint, FlatBattlefield, TacticalTerrain};
 
-use crate::terrain::{
-    TERRAIN_GRID_SIZE, terrain_cell_bounds_mm, terrain_cell_height_mm, terrain_height_mm,
-};
+use crate::terrain::{Ground, ground_height_mm};
 
 const DEFAULT_FOV_Y_RADIANS: f32 = std::f32::consts::FRAC_PI_4;
 const DEFAULT_PITCH_RADIANS: f32 = 0.872_664_63;
@@ -237,7 +235,7 @@ impl Camera3d {
             terrain,
             [
                 point.x_mm as f32,
-                terrain_height_mm(terrain, battlefield, point) as f32,
+                ground_height_mm(terrain, battlefield, point),
                 point.y_mm as f32,
             ],
             viewport_width_px,
@@ -340,8 +338,8 @@ impl Camera3d {
             viewport_width_px,
             viewport_height_px,
         )?;
-        let hit = terrain_ray_hit(terrain, battlefield, ray)?;
-        terrain_point_from_hit(battlefield, ray, hit)
+        let hit = ground_hit(&Ground::new(terrain, battlefield), ray)?;
+        terrain_point_from_world(battlefield, hit[0], hit[1])
     }
 
     #[must_use]
@@ -361,7 +359,7 @@ impl Camera3d {
         );
         let target = [
             self.target_x_mm,
-            terrain_height_mm(terrain, battlefield, target_point) as f32,
+            ground_height_mm(terrain, battlefield, target_point),
             self.target_z_mm,
         ];
         let offset = [
@@ -382,103 +380,117 @@ impl Camera3d {
             forward,
             tan_half_fov_y: (self.fov_y_radians / 2.0).tan(),
             near_mm: NEAR_PLANE_MM,
-            far_mm: self.distance_mm + max_span * 4.0,
+            far_mm: self.distance_mm * 2.0 + max_span * 8.0,
         }
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct TerrainRayHit {
-    distance: f32,
-    x0_mm: u32,
-    x1_mm: u32,
-    z0_mm: u32,
-    z1_mm: u32,
+/// The view volume, for leaving out what the camera cannot see.
+pub(crate) struct Frustum {
+    projection: CameraProjection,
+    tan_half_x: f32,
+    sec_half_x: f32,
+    sec_half_y: f32,
 }
 
-fn terrain_ray_hit(
-    terrain: TacticalTerrain,
-    battlefield: FlatBattlefield,
-    ray: ViewportRay,
-) -> Option<TerrainRayHit> {
-    if battlefield.width_mm == 0 || battlefield.depth_mm == 0 {
+impl Frustum {
+    pub(crate) fn new(projection: CameraProjection, viewport_aspect: f32) -> Self {
+        let tan_half_y = projection.tan_half_fov_y;
+        let tan_half_x = tan_half_y * viewport_aspect.max(0.1);
+        Self {
+            projection,
+            tan_half_x,
+            sec_half_x: (1.0 + tan_half_x * tan_half_x).sqrt(),
+            sec_half_y: (1.0 + tan_half_y * tan_half_y).sqrt(),
+        }
+    }
+
+    /// Distance from the eye to the sphere's surface, or `None` when the
+    /// sphere is outside the view volume.
+    pub(crate) fn visible_distance(&self, center: [f32; 3], radius: f32) -> Option<f32> {
+        let p = &self.projection;
+        let offset = [0, 1, 2].map(|axis| center[axis] - p.eye_mm[axis]);
+        let dot = |axis: [f32; 3]| (0..3).map(|i| offset[i] * axis[i]).sum::<f32>();
+        let depth = dot(p.forward);
+        if depth < p.near_mm - radius || depth > p.far_mm + radius {
+            return None;
+        }
+        if dot(p.right).abs() - depth * self.tan_half_x > radius * self.sec_half_x
+            || dot(p.up).abs() - depth * p.tan_half_fov_y > radius * self.sec_half_y
+        {
+            return None;
+        }
+        Some((dot(offset).sqrt() - radius).max(0.0))
+    }
+}
+
+/// The first point of the drawn ground on the battlefield that a ray meets, as x and z.
+fn ground_hit(ground: &Ground, ray: ViewportRay) -> Option<[f32; 2]> {
+    /// Fine enough not to step over a river bank.
+    const STEP_MM: f64 = 400.0;
+    let [width, depth] = ground.span();
+    if width <= 0.0 || depth <= 0.0 {
         return None;
     }
-
-    let mut nearest: Option<TerrainRayHit> = None;
-    for cell_x in 0..TERRAIN_GRID_SIZE {
-        for cell_z in 0..TERRAIN_GRID_SIZE {
-            let Some((x0_mm, x1_mm, z0_mm, z1_mm)) =
-                terrain_cell_bounds_mm(battlefield, cell_x, cell_z)
-            else {
-                continue;
-            };
-            let maximum_y = terrain_cell_height_mm(terrain, battlefield, cell_x, cell_z) as f32;
-            let Some(distance) = ray_aabb_entry_distance(
-                ray,
-                [x0_mm as f32, 0.0, z0_mm as f32],
-                [x1_mm as f32, maximum_y, z1_mm as f32],
-            ) else {
-                continue;
-            };
-            let candidate = TerrainRayHit {
-                distance,
-                x0_mm,
-                x1_mm,
-                z0_mm,
-                z1_mm,
-            };
-            if nearest.is_none_or(|current| candidate.distance < current.distance) {
-                nearest = Some(candidate);
-            }
-        }
-    }
-    nearest
-}
-
-fn ray_aabb_entry_distance(ray: ViewportRay, minimum: [f32; 3], maximum: [f32; 3]) -> Option<f32> {
-    let mut entry = 0.0_f32;
-    let mut exit = f32::INFINITY;
-    for axis in 0..3 {
-        let epsilon = if axis == 1 {
-            0.0
-        } else {
-            TERRAIN_PICK_EPSILON_MM
-        };
-        let minimum = minimum[axis] - epsilon;
-        let maximum = maximum[axis] + epsilon;
-        let origin = ray.origin_mm[axis];
-        let direction = ray.direction[axis];
-        if direction.abs() <= f32::EPSILON {
-            if origin < minimum || origin > maximum {
+    let [origin, direction] = [ray.origin_mm, ray.direction].map(|vector| vector.map(f64::from));
+    let at = |distance: f64| -> [f64; 3] {
+        std::array::from_fn(|axis| origin[axis] + direction[axis] * distance)
+    };
+    // Where the ray is over the battlefield, and no higher than its highest ground.
+    let mut enter = 0.0_f64;
+    let mut leave = f64::INFINITY;
+    let highest = f64::from(ground.highest()) + 1.0;
+    for (axis, low, high) in [
+        (0, 0.0, f64::from(width)),
+        (1, -10_000.0, highest),
+        (2, 0.0, f64::from(depth)),
+    ] {
+        let margin = f64::from(TERRAIN_PICK_EPSILON_MM);
+        let (low, high) = (low - margin, high + margin);
+        if direction[axis].abs() <= f64::EPSILON {
+            if origin[axis] < low || origin[axis] > high {
                 return None;
             }
             continue;
         }
-
-        let first = (minimum - origin) / direction;
-        let second = (maximum - origin) / direction;
-        entry = entry.max(first.min(second));
-        exit = exit.min(first.max(second));
-        if exit < entry || exit < 0.0 {
-            return None;
+        let first = (low - origin[axis]) / direction[axis];
+        let second = (high - origin[axis]) / direction[axis];
+        enter = enter.max(first.min(second));
+        leave = leave.min(first.max(second));
+    }
+    if leave < enter || !leave.is_finite() {
+        return None;
+    }
+    let above = |distance: f64| {
+        let [x, y, z] = at(distance);
+        y - f64::from(ground.at(x as f32, z as f32))
+    };
+    let mut before = enter;
+    // The battlefield's edge itself can be what the ray meets first.
+    if above(enter) > 0.0 {
+        loop {
+            let next = (before + STEP_MM).min(leave);
+            if above(next) <= 0.0 {
+                let mut hit = next;
+                for _ in 0..24 {
+                    let middle = (before + hit) / 2.0;
+                    if above(middle) > 0.0 {
+                        before = middle;
+                    } else {
+                        hit = middle;
+                    }
+                }
+                before = hit;
+                break;
+            }
+            if next >= leave {
+                return None;
+            }
+            before = next;
         }
     }
-    let distance = entry.max(0.0);
-    distance.is_finite().then_some(distance)
-}
-
-fn terrain_point_from_hit(
-    battlefield: FlatBattlefield,
-    ray: ViewportRay,
-    hit: TerrainRayHit,
-) -> Option<BattlePoint> {
-    let world = add(ray.origin_mm, scale(ray.direction, hit.distance));
-    terrain_point_from_world(
-        battlefield,
-        world[0].clamp(hit.x0_mm as f32, hit.x1_mm as f32),
-        world[2].clamp(hit.z0_mm as f32, hit.z1_mm as f32),
-    )
+    let [x, _, z] = at(before);
+    Some([x as f32, z as f32])
 }
 
 fn terrain_point_from_world(
@@ -551,6 +563,14 @@ fn normalize(vector: [f32; 3]) -> Option<[f32; 3]> {
 mod tests {
     use super::*;
 
+    fn terrain_height_mm(
+        terrain: TacticalTerrain,
+        battlefield: FlatBattlefield,
+        point: BattlePoint,
+    ) -> f32 {
+        ground_height_mm(terrain, battlefield, point)
+    }
+
     #[test]
     fn opening_camera_centers_both_armies_and_keeps_the_full_field_fit_available() {
         let battlefield = FlatBattlefield::new(100_000, 100_000);
@@ -602,7 +622,7 @@ mod tests {
                 battlefield,
                 point
             ),
-            0
+            0.0
         );
         let pixel = camera
             .project_ground_point(battlefield, point, 1_600.0, 900.0)
@@ -669,7 +689,7 @@ mod tests {
                 TacticalTerrain::battlefield_foundation(),
                 battlefield,
                 target
-            ) > 0
+            ) > 0.0
         );
         assert_eq!(
             camera.ground_point_from_viewport(battlefield, 500.0, 500.0, 1_000.0, 1_000.0),
@@ -728,7 +748,7 @@ mod tests {
             TacticalTerrain::battlefield_foundation(),
             battlefield,
             point,
-        ) as f32;
+        );
         let ground = camera
             .project_world_point(
                 battlefield,

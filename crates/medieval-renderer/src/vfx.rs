@@ -19,16 +19,16 @@ use medieval_core::{
 
 use crate::{
     BattleRenderSnapshot, RenderSiegeArea, RenderSoldierEvent, RenderUnitInstance,
+    camera::Frustum,
     gpu::{
-        GpuWorldInstance, SIEGE_ENGINE_ARM_HEIGHT_MM, SIEGE_ENGINE_BODY_HEIGHT_MM,
-        SIEGE_ENGINE_CREW_OFFSET_MM, SIEGE_TOWER_HEIGHT_MM, SIEGE_WALL_HEIGHT_MM,
+        GpuWorldInstance,
         material::{
             ARROW_MATERIAL, DUST_MATERIAL, RUBBLE_MATERIAL, SMOKE_MATERIAL, SPARK_MATERIAL,
             SPLINTER_MATERIAL,
         },
     },
-    terrain::terrain_height_mm,
-    vegetation::Frustum,
+    scenery::{CATAPULT_RELEASE_HEIGHT_MM, ENGINE_CREW_OFFSET_MM, GATE_HEIGHT_MM, TOWER_HEIGHT_MM},
+    terrain::ground_height_mm,
 };
 
 const PULSE_TICKS: u64 = TACTICAL_TICKS_PER_SECOND as u64;
@@ -189,9 +189,8 @@ pub(crate) fn select_battle_vfx(
 /// Every effect the snapshot implies, before culling and budgeting.
 fn live_effects(snapshot: &BattleRenderSnapshot) -> Vec<Effect> {
     let mut effects = Vec::new();
-    let ground = |point: BattlePoint| {
-        terrain_height_mm(snapshot.terrain, snapshot.battlefield, point) as f32
-    };
+    let ground =
+        |point: BattlePoint| ground_height_mm(snapshot.terrain, snapshot.battlefield, point);
 
     if let Some(siege) = &snapshot.siege
         && (siege.gate_destroyed
@@ -334,20 +333,19 @@ pub(crate) fn is_moving(unit: &RenderUnitInstance) -> bool {
 
 /// Launch point, landing point and arc height of one core shot.
 fn trajectory(snapshot: &BattleRenderSnapshot, shot: &RangedShot) -> ([f32; 3], [f32; 3], f32) {
-    let ground = |point: BattlePoint| {
-        terrain_height_mm(snapshot.terrain, snapshot.battlefield, point) as f32
-    };
+    let ground =
+        |point: BattlePoint| ground_height_mm(snapshot.terrain, snapshot.battlefield, point);
     let (from_x, launch_height) = match shot.kind {
         RangedShotKind::Volley => (shot.from.x_mm as f32, 1_600.0),
-        RangedShotKind::TowerVolley => (shot.from.x_mm as f32, SIEGE_TOWER_HEIGHT_MM + 400.0),
+        RangedShotKind::TowerVolley => (shot.from.x_mm as f32, TOWER_HEIGHT_MM + 400.0),
         // Stones leave the drawn catapult arm, which sits behind its crew.
         RangedShotKind::CatapultStone => (
-            shot.from.x_mm as f32 - SIEGE_ENGINE_CREW_OFFSET_MM,
-            SIEGE_ENGINE_BODY_HEIGHT_MM + SIEGE_ENGINE_ARM_HEIGHT_MM,
+            shot.from.x_mm as f32 - ENGINE_CREW_OFFSET_MM,
+            CATAPULT_RELEASE_HEIGHT_MM,
         ),
     };
     let landing_height = if shot.at_gate {
-        SIEGE_WALL_HEIGHT_MM / 2.0
+        GATE_HEIGHT_MM / 2.0
     } else {
         300.0
     };
@@ -416,12 +414,11 @@ fn emit_projectile(
     out: &mut Vec<GpuWorldInstance>,
 ) {
     let (from, to, apex) = trajectory(snapshot, shot);
-    let age = snapshot.tick.saturating_sub(shot.tick) as f32;
+    let age = snapshot.tick.saturating_sub(shot.tick) as f32 + snapshot.tick_share;
     let seed = shot.tick
         ^ (u64::from(shot.from.x_mm) << 8)
         ^ (u64::from(shot.from.y_mm) << 32)
         ^ u64::from(shot.to.x_mm).rotate_left(48);
-    let along_x = (to[0] - from[0]).abs() >= (to[2] - from[2]).abs();
     let point = |t: f32, offset: [f32; 2]| {
         [
             from[0] + (to[0] - from[0]) * t + offset[0] * t,
@@ -457,7 +454,7 @@ fn emit_projectile(
         // Debris settles on the ground below the impact point.
         let floor = 120.0
             - if shot.at_gate {
-                SIEGE_WALL_HEIGHT_MM / 2.0
+                GATE_HEIGHT_MM / 2.0
             } else {
                 300.0
             };
@@ -498,12 +495,13 @@ fn emit_projectile(
             continue;
         }
         if t < 1.0 {
-            let half = if along_x {
-                [420.0, 28.0, 28.0]
-            } else {
-                [28.0, 28.0, 420.0]
-            };
-            out.push(instance(point(t, offset), half, ARROW_MATERIAL, 1.0));
+            // An arrow lies along its flight.
+            let (at, ahead) = (point(t, offset), point(t + 0.01, offset));
+            let along = [ahead[0] - at[0], ahead[1] - at[1], ahead[2] - at[2]];
+            let mut arrow = instance(at, [430.0, 16.0, 16.0], ARROW_MATERIAL, 1.0);
+            arrow.turn[0] = along[2].atan2(along[0]);
+            arrow.turn[1] = along[1].atan2(along[0].hypot(along[2]));
+            out.push(arrow);
             continue;
         }
         let since = age - delay - ARROW_FLIGHT_TICKS;
@@ -624,7 +622,7 @@ fn emit_gate(
 ) {
     let damage = 1.0 - f32::from(integrity) / f32::from(SIEGE_GATE_MAX_INTEGRITY);
     let [cx, cz] = area_center(area);
-    let ground = terrain_height_mm(snapshot.terrain, snapshot.battlefield, area_point(area)) as f32;
+    let ground = ground_height_mm(snapshot.terrain, snapshot.battlefield, area_point(area));
     let half_z = (area.max_y_mm - area.min_y_mm) as f32 / 2.0;
     let attacker_face = area.min_x_mm as f32;
     let seed = u64::from(area.min_x_mm) << 32 | u64::from(area.min_y_mm);
@@ -655,7 +653,7 @@ fn emit_gate(
             2
         };
         for crack in 0..Lod::pick(cracks, 2, 0, lod) as u64 {
-            let y = ground + 600.0 + hash(seed, 40 + crack) * (SIEGE_WALL_HEIGHT_MM - 1_400.0);
+            let y = ground + 600.0 + hash(seed, 40 + crack) * (GATE_HEIGHT_MM - 1_400.0);
             let z = cz + (hash(seed, 50 + crack) - 0.5) * 1.6 * half_z;
             out.push(instance(
                 [attacker_face - 15.0, y, z],
@@ -715,7 +713,7 @@ fn area_point(area: RenderSiegeArea) -> BattlePoint {
     )
 }
 
-/// A VFX box; `opacity` rides in `visual.z` for the translucent materials.
+/// A box or puff; only puffs are translucent.
 fn instance(
     center: [f32; 3],
     half_extent: [f32; 3],
@@ -724,8 +722,14 @@ fn instance(
 ) -> GpuWorldInstance {
     GpuWorldInstance {
         center_material: [center[0], center[1], center[2], material],
-        half_extent_routed: [half_extent[0], half_extent[1], half_extent[2], 0.0],
-        visual: [0.0, 0.0, opacity.clamp(0.0, 1.0), 0.0],
+        half_extent_opacity: [
+            half_extent[0],
+            half_extent[1],
+            half_extent[2],
+            opacity.clamp(0.0, 1.0),
+        ],
+        // Any number that differs from puff to puff and stays with it.
+        turn: [0.0, 0.0, 0.0, hash(center[2].to_bits().into(), 7)],
     }
 }
 
@@ -742,7 +746,7 @@ fn hash(seed: u64, salt: u64) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{RenderViewState, vegetation::DEFAULT_VIEWPORT_ASPECT};
+    use crate::{RenderViewState, gpu::DEFAULT_VIEWPORT_ASPECT};
     use medieval_core::{
         BattleSide, FlatBattlefield, Formation, MovementOrder, TacticalBattle, TacticalUnit,
     };
@@ -847,7 +851,7 @@ mod tests {
             );
             assert!(y > 0.0);
             // Arrows lie along the dominant travel axis (west to east here).
-            assert!(arrow.half_extent_routed[0] > arrow.half_extent_routed[2]);
+            assert!(arrow.half_extent_opacity[0] > arrow.half_extent_opacity[2]);
         }
         assert_eq!(
             select(&mid_flight, VfxBudget::FULL).0,
@@ -920,7 +924,7 @@ mod tests {
             .iter()
             .filter(|instance| instance.center_material[3] == DUST_MATERIAL)
         {
-            assert!((0.0..=1.0).contains(&dust.visual[2]));
+            assert!((0.0..=1.0).contains(&dust.half_extent_opacity[3]));
         }
     }
 

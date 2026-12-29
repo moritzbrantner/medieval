@@ -37,9 +37,13 @@ scenario matrix, subsystem work budgets, and advisory timing command.
 Prerequisites: rustup using the Rust toolchain channel in `rust-toolchain.toml`, plus the platform prerequisites for Tauri 2 on desktop.
 
 ```sh
+node scripts/stage-battle-kits.mjs
 cargo install tauri-cli --version "^2.0.0" --locked
 cargo tauri dev
 ```
+
+The first line fetches the battle's art from asset-tooling's pinned releases into `web/battle-kits/`
+([Battle art](docs/BATTLE-ARCHITECTURE.md#battle-art)); a build without it opens no battle.
 
 Validation:
 
@@ -50,6 +54,6 @@ cargo test --locked --workspace
 node --test web-tests/*.test.mjs
 ```
 
-The Playwright suites (`npm run test:e2e:controls`, `npm run test:e2e:campaign`) need the WebAssembly
-builds in `web/pkg`, as [`pages.yml`](.github/workflows/pages.yml) stages them. They serve the game on
+The Playwright suites (`npm run test:e2e:controls`, `npm run test:e2e:campaign`) need the battle's art and
+the WebAssembly builds in `web/pkg`, as [`pages.yml`](.github/workflows/pages.yml) stages them. They serve the game on
 port 4173; set `MEDIEVAL_TEST_PORT` to use another one.

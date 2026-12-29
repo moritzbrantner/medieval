@@ -5,7 +5,13 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+# Transcodes the kits' KTX2 textures; pure Rust, so the browser build has it too.
+basisu = "=0.1.1"
 bytemuck = { version = "1", features = ["derive"] }
+glam = "0.34.1"
+# asset-tooling's kit scenes. `extensions` and `extras` name what the crate does not model: where a
+# KTX2 texture lies and which space a normal map is in.
+gltf = { version = "=1.4.1", default-features = false, features = ["extensions", "extras", "names", "utils"] }
 medieval-core = { path = "../medieval-core" }
 serde.workspace = true
 serde_json.workspace = true
@@ -13,3 +19,7 @@ wgpu = "30.0.1"
 three-d-animation = { git = "https://github.com/moritzbrantner/3d-lab", rev = "faef4d20bc5ddccf20b7d5b64468881668beb6e3" }
 three-d-core = { git = "https://github.com/moritzbrantner/3d-lab", rev = "faef4d20bc5ddccf20b7d5b64468881668beb6e3" }
 three-d-formats = { git = "https://github.com/moritzbrantner/3d-lab", rev = "faef4d20bc5ddccf20b7d5b64468881668beb6e3" }
+
+[dev-dependencies]
+pollster = "1.0.1"
+png = "0.18.1"

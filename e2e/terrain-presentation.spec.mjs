@@ -45,7 +45,7 @@ test("location changes work when mapped terrain allocations are unavailable", as
   await page.evaluate(() => {
     const createBuffer = GPUDevice.prototype.createBuffer;
     GPUDevice.prototype.createBuffer = function(descriptor) {
-      if (descriptor.mappedAtCreation && descriptor.label === "Medieval terrain surface and exposed cliffs") {
+      if (descriptor.mappedAtCreation && ["Medieval land", "Medieval river"].includes(descriptor.label)) {
         throw new RangeError("mapped terrain allocation unavailable");
       }
       return createBuffer.call(this, descriptor);

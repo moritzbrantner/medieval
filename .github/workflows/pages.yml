@@ -47,6 +47,8 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: lts/*
+      - name: Stage the battle's art from the pinned releases
+        run: node scripts/stage-battle-kits.mjs
       - name: Install browser acceptance dependencies
         run: npm ci
       # The runner image ships a packages.microsoft.com apt source that now 403s and breaks apt-get update.

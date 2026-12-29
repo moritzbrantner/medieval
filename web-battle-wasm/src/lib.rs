@@ -146,6 +146,20 @@ pub fn battle_sandbox_campaign_result() -> Result<String, JsValue> {
     })
 }
 
+/// The paths of the art packs the battle needs and has not been given, as a JSON array.
+#[wasm_bindgen]
+pub fn battle_sandbox_missing_art() -> Result<String, JsValue> {
+    with_sandbox(|sandbox| {
+        serde_json::to_string(&sandbox.missing_art()).map_err(|error| error.to_string())
+    })
+}
+
+/// Hands over the art pack fetched from `path`.
+#[wasm_bindgen]
+pub fn battle_sandbox_load_art(path: &str, bytes: &[u8]) -> Result<(), JsValue> {
+    with_sandbox(|sandbox| sandbox.load_art(path, bytes))
+}
+
 #[wasm_bindgen]
 pub fn battle_sandbox_frame(timestamp_ms: f64) -> Result<(), JsValue> {
     with_sandbox(|sandbox| sandbox.frame(timestamp_ms))

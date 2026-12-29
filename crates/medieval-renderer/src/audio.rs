@@ -24,7 +24,7 @@ use serde::Serialize;
 
 use crate::{
     BattleRenderSnapshot, PrecipitationKind, RenderUnitInstance,
-    terrain::terrain_height_mm,
+    terrain::ground_height_mm,
     vfx::{is_moving, melee_partner},
 };
 
@@ -295,7 +295,7 @@ fn battle_beds(snapshot: &BattleRenderSnapshot, listener: &Listener) -> Vec<Audi
                 unit.position.x_mm / 2 + target.position.x_mm / 2,
                 unit.position.y_mm / 2 + target.position.y_mm / 2,
             );
-            let height = terrain_height_mm(snapshot.terrain, snapshot.battlefield, point) as f32;
+            let height = ground_height_mm(snapshot.terrain, snapshot.battlefield, point);
             add(BattleSound::Melee, point, height, unit.soldiers);
         } else if is_moving(unit) {
             add(
@@ -416,7 +416,7 @@ fn cue(
     point: BattlePoint,
     key: u64,
 ) -> AudioVoice {
-    let height = terrain_height_mm(snapshot.terrain, snapshot.battlefield, point) as f32;
+    let height = ground_height_mm(snapshot.terrain, snapshot.battlefield, point);
     let (attenuation, pan) =
         listener.place([point.x_mm as f32, height + 1_000.0, point.y_mm as f32]);
     AudioVoice {
