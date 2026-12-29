@@ -39,12 +39,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "107d767ae7f210ff0fc54d5c3a5b82d419af40bac5d038cc0a8a85c1c9720d0c"
 
 [[package]]
-name = "base64"
-version = "0.23.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
-
-[[package]]
 name = "basisu"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -484,9 +478,6 @@ dependencies = [
  "medieval-core",
  "serde",
  "serde_json",
- "three-d-animation",
- "three-d-core",
- "three-d-formats",
  "wgpu",
 ]
 
@@ -941,57 +932,6 @@ dependencies = [
  "quote",
  "syn 3.0.10",
 ]
-
-[[package]]
-name = "three-d-animation"
-version = "0.1.0"
-source = "git+https://github.com/moritzbrantner/3d-lab?rev=faef4d20bc5ddccf20b7d5b64468881668beb6e3#faef4d20bc5ddccf20b7d5b64468881668beb6e3"
-dependencies = [
- "three-d-core",
-]
-
-[[package]]
-name = "three-d-assets"
-version = "0.1.0"
-source = "git+https://github.com/moritzbrantner/3d-lab?rev=faef4d20bc5ddccf20b7d5b64468881668beb6e3#faef4d20bc5ddccf20b7d5b64468881668beb6e3"
-dependencies = [
- "three-d-animation",
- "three-d-core",
-]
-
-[[package]]
-name = "three-d-core"
-version = "0.1.0"
-source = "git+https://github.com/moritzbrantner/3d-lab?rev=faef4d20bc5ddccf20b7d5b64468881668beb6e3#faef4d20bc5ddccf20b7d5b64468881668beb6e3"
-
-[[package]]
-name = "three-d-formats"
-version = "0.1.0"
-source = "git+https://github.com/moritzbrantner/3d-lab?rev=faef4d20bc5ddccf20b7d5b64468881668beb6e3#faef4d20bc5ddccf20b7d5b64468881668beb6e3"
-dependencies = [
- "base64",
- "gltf",
- "three-d-animation",
- "three-d-assets",
- "three-d-core",
- "three-d-rigged-assets",
- "tobj",
-]
-
-[[package]]
-name = "three-d-rigged-assets"
-version = "0.1.0"
-source = "git+https://github.com/moritzbrantner/3d-lab?rev=faef4d20bc5ddccf20b7d5b64468881668beb6e3#faef4d20bc5ddccf20b7d5b64468881668beb6e3"
-dependencies = [
- "three-d-animation",
- "three-d-core",
-]
-
-[[package]]
-name = "tobj"
-version = "4.0.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6eb8e04167c1c0c76b5de63226fd733485ad63ef71e40de31e16272f47b099e2"
 
 [[package]]
 name = "tokio"

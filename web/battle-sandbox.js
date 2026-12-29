@@ -782,7 +782,7 @@ function withSelectedAtmosphere(status) {
 window.addEventListener("resize", syncCanvasSize);
 
 async function start() {
-  fetchArt("battle-kits/field.tar").catch(() => {});
+  for (const pack of ["field", "army"]) fetchArt(`battle-kits/${pack}.tar`).catch(() => {});
   try {
     await init();
     wasmReady = true;

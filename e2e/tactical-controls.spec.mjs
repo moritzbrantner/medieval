@@ -274,16 +274,17 @@ test("unit kinds remain inspectable in the optional core-projected army roster",
   await page.screenshot({ path: test.info().outputPath("unit-kinds.png") });
 });
 
-test("knight formations render through the horse-and-rider cavalry package", async ({ page }) => {
+test("every core soldier is drawn, knights on horseback", async ({ page }) => {
   await page.goto("/battle.html?e2e-controls=1");
   await page.getByRole("button", { name: "Enter battle" }).click();
   await expect(page.locator("html")).toHaveAttribute("data-controls-e2e-ready", "true");
   const knights = (await status(page)).units.filter((unit) => unit.unitKind === "knights");
   expect(knights.length).toBeGreaterThan(0);
-  const mounted = knights.reduce((total, unit) => total + unit.soldiers, 0);
-  await expect.poll(async () => (await status(page)).cavalry).toEqual({
-    package: "horse-and-rider",
-    instances: mounted,
+  const count = (units) => units.reduce((total, unit) => total + unit.soldiers, 0);
+  await expect.poll(async () => (await status(page)).soldiers, { timeout: 20_000 }).toEqual({
+    living: count((await status(page)).units),
+    mounted: count(knights),
+    fallen: 0,
   });
   await page.screenshot({ path: test.info().outputPath("cavalry-formations.png") });
 });

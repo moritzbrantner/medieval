@@ -16,7 +16,7 @@ use crate::{
     muster::{SandboxArmySelection, sample_battle},
     speed::SimulationSpeed,
     status::{
-        CameraStatus, CavalryStatus, ControlGroupStatus, SandboxStatus, UnitStatus,
+        CameraStatus, ControlGroupStatus, SandboxStatus, SoldiersStatus, UnitStatus,
         formation_status, side_name, unit_order_status,
     },
     surface::BattleSurface,
@@ -309,12 +309,14 @@ impl BrowserSandbox {
             .battle
             .siege_snapshot()
             .map(|siege| serde_json::to_value(siege).expect("core siege snapshot is serializable"));
+        let drawn = self.surface.renderer().soldiers();
         serde_json::to_string(&SandboxStatus {
             tick: self.battle.tick(),
             terrain_vertices: self.surface.renderer().terrain_vertex_count(),
-            cavalry: CavalryStatus {
-                package: self.surface.renderer().cavalry_package().id(),
-                instances: self.surface.renderer().cavalry_instance_count(),
+            soldiers: SoldiersStatus {
+                living: drawn.living,
+                mounted: drawn.mounted,
+                fallen: drawn.fallen,
             },
             battle_state: self.battle.state(),
             paused: self.paused,

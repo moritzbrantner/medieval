@@ -7,7 +7,10 @@ use bytemuck::{Pod, Zeroable};
 use glam::Mat4;
 
 use super::filled_buffer;
-use crate::art::{Art, Image, Material, ModelVertex, Nodes, Part, Texels};
+use crate::{
+    art::{Art, Image, Material, ModelVertex, Nodes, Part, Texels},
+    figures::Army,
+};
 
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Pod, Zeroable)]
@@ -308,6 +311,48 @@ impl ModelLibrary {
         Ok(())
     }
 
+    /// Reads the soldiers' pack; their materials join the others, by the numbers in the result.
+    pub(super) fn load_army(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        tar: &[u8],
+    ) -> Result<Army, String> {
+        let first = self.art.materials.len();
+        let mut army = Army::read(&mut self.art, tar, self.texels)?;
+        for material in first..self.art.materials.len() {
+            self.dress(device, queue, Some(material));
+        }
+        // Material 0 is the plain one.
+        for part in army.levels.iter_mut().flatten().flatten() {
+            part.material += 1;
+        }
+        Ok(army)
+    }
+
+    /// The size of the maps of all materials whose names begin so.
+    pub(super) fn texture_bytes(&self, name: &str) -> u64 {
+        let mut images: Vec<_> = self
+            .art
+            .materials
+            .iter()
+            .filter(|material| material.name.starts_with(name))
+            .flat_map(|material| [Some(material.color), material.normal, material.surface])
+            .flatten()
+            .collect();
+        images.sort_unstable();
+        images.dedup();
+        images
+            .into_iter()
+            .flat_map(|image| &self.art.images[image].levels)
+            .map(|level| level.len() as u64)
+            .sum()
+    }
+
+    pub(super) fn material(&self, number: usize) -> &wgpu::BindGroup {
+        &self.materials[number].bind_group
+    }
+
     fn dress(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, material: Option<usize>) {
         let material = material.map(|index| self.art.materials[index].clone());
         let mut view = |image: Option<usize>, srgb: bool, blank: usize| match image {
@@ -340,7 +385,12 @@ impl ModelLibrary {
                 treatment.wind,
                 flag(worn.is_some_and(|material| material.normal.is_some())),
             ],
-            tint: [treatment.tint[0], treatment.tint[1], treatment.tint[2], 1.0],
+            tint: [
+                treatment.tint[0],
+                treatment.tint[1],
+                treatment.tint[2],
+                flag(worn.is_some_and(|material| material.arms)),
+            ],
         };
         let uniform = filled_buffer(
             device,

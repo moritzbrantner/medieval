@@ -277,7 +277,7 @@ mod tests {
     }
 
     #[test]
-    fn native_campaign_knights_render_through_the_cavalry_package() {
+    fn a_native_campaign_battle_shows_its_knights() {
         let mut campaign = medieval_core::new_campaign();
         campaign.move_army("england-main", "paris").unwrap();
         let battle = TacticalBattle::from_campaign_seed(
@@ -292,10 +292,6 @@ mod tests {
                 == Some(medieval_core::UnitKind::Knights)
                 && !unit.soldier_centers_mm.is_empty()),
             "the campaign battle fields a knight formation"
-        );
-        assert_eq!(
-            medieval_renderer::CavalryPackage::packaged(),
-            medieval_renderer::CavalryPackage::HorseAndRider
         );
     }
 

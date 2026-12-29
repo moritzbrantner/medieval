@@ -3,12 +3,6 @@
   "id": "medieval-heraldry-package",
   "recipeVersion": "1",
   "colorSpace": "srgb",
-  "basePalette": "neutral",
-  "heraldicGroups": [
-    "shield",
-    "rider-shield",
-    "pennon"
-  ],
   "sides": {
     "attacker": {
       "paletteId": "field-burgundy",

@@ -20,10 +20,12 @@ pub enum ArtPack {
     Field,
     /// Masonry, gate and siege engines: battles with a siege.
     Castle,
+    /// The soldiers: every battle.
+    Army,
 }
 
 impl ArtPack {
-    pub const ALL: [Self; 2] = [Self::Field, Self::Castle];
+    pub const ALL: [Self; 3] = [Self::Field, Self::Castle, Self::Army];
 
     /// Where the pack lies beside the page.
     #[must_use]
@@ -31,6 +33,7 @@ impl ArtPack {
         match self {
             Self::Field => "battle-kits/field.tar",
             Self::Castle => "battle-kits/castle.tar",
+            Self::Army => "battle-kits/army.tar",
         }
     }
 }
@@ -71,6 +74,8 @@ pub(crate) struct Material {
     pub(crate) object_space: bool,
     /// Leaves and needles: cut out by the colour's alpha and seen from both sides.
     pub(crate) cutout: bool,
+    /// A side's arms belong where the colour's alpha is full.
+    pub(crate) arms: bool,
 }
 
 /// One mesh in one material.
@@ -177,7 +182,7 @@ impl Art {
         Ok(nodes.into_iter().map(|(_, parts)| parts).collect())
     }
 
-    fn material(
+    pub(crate) fn material(
         &mut self,
         files: &Files<'_>,
         path: &str,
@@ -212,6 +217,12 @@ impl Art {
             known.insert(path, self.images.len() - 1);
             Ok(Some(self.images.len() - 1))
         };
+        let extras = material
+            .extras()
+            .as_ref()
+            .map_or(serde_json::Value::Null, |extras| {
+                serde_json::from_str(extras.get()).unwrap_or_default()
+            });
         let read = Material {
             name: material.name().unwrap_or_default().to_owned(),
             color: image(shown.base_color_texture().map(|info| info.texture()))?
@@ -222,11 +233,9 @@ impl Art {
                     .metallic_roughness_texture()
                     .map(|info| info.texture()),
             )?,
-            object_space: material.extras().as_ref().is_some_and(|extras| {
-                serde_json::from_str::<serde_json::Value>(extras.get())
-                    .is_ok_and(|extras| extras["normalMapSpace"] == "object")
-            }),
+            object_space: extras["normalMapSpace"] == "object",
             cutout: material.alpha_mode() == gltf::material::AlphaMode::Mask,
+            arms: extras["arms"] == true,
         };
         Ok(self
             .materials
@@ -282,9 +291,9 @@ fn part(
     })
 }
 
-type Files<'a> = HashMap<String, &'a [u8]>;
+pub(crate) type Files<'a> = HashMap<String, &'a [u8]>;
 
-fn file<'a>(files: &Files<'a>, path: &str) -> Result<&'a [u8], String> {
+pub(crate) fn file<'a>(files: &Files<'a>, path: &str) -> Result<&'a [u8], String> {
     files
         .get(path)
         .copied()
@@ -292,7 +301,7 @@ fn file<'a>(files: &Files<'a>, path: &str) -> Result<&'a [u8], String> {
 }
 
 /// The files of a plain tar.
-fn unpack(tar: &[u8]) -> Result<Files<'_>, String> {
+pub(crate) fn unpack(tar: &[u8]) -> Result<Files<'_>, String> {
     let mut files = Files::new();
     let mut at = 0;
     while let Some(header) = tar.get(at..at + BLOCK).filter(|header| header[0] != 0) {
@@ -315,7 +324,7 @@ fn unpack(tar: &[u8]) -> Result<Files<'_>, String> {
 }
 
 /// `uri` as seen from the file at `base`.
-fn beside(base: &str, uri: &str) -> String {
+pub(crate) fn beside(base: &str, uri: &str) -> String {
     let mut path: Vec<&str> = base.split('/').collect();
     path.pop();
     for step in uri.split('/') {

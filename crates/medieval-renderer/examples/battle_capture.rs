@@ -10,8 +10,8 @@ use std::{io::BufWriter, path::Path, time::Instant};
 
 use medieval_core::{
     BattlePoint, BattleSide, BattlefieldLocation, Facing, FlatBattlefield, Formation,
-    SiegeEngineKind, SiegeEngineSetup, SiegeEngineTarget, SiegeProfile, TacticalBattle,
-    TacticalUnit, UnitKind,
+    MovementOrder, SiegeEngineKind, SiegeEngineSetup, SiegeEngineTarget, SiegeProfile,
+    TacticalBattle, TacticalUnit, UnitKind,
 };
 use medieval_renderer::{
     ArtPack, BattleRenderSnapshot, Camera3d, GpuBattleRenderer, RenderQuality, RenderViewState,
@@ -120,6 +120,34 @@ fn works(profile: SiegeProfile) -> TacticalBattle {
     battle
 }
 
+/// A levy that has its ladders at the palisade and goes over it.
+fn escalade() -> TacticalBattle {
+    let mut battle = TacticalBattle::deploy_siege_with_profile(
+        FlatBattlefield::new(100_000, 100_000),
+        vec![
+            unit(UnitKind::Levy, BattleSide::Attacker, 0, 30_000, 25_000),
+            unit(UnitKind::Spearmen, BattleSide::Defender, 0, 86_000, 70_000),
+        ],
+        BattlefieldLocation::ForestClearing,
+        SiegeProfile::PalisadeV1,
+    )
+    .expect("the review siege is legal")
+    .start();
+    battle
+        .issue_ladder_order("a0", BattlePoint::new(50_000, 25_000))
+        .unwrap();
+    while battle.siege_ladders().unwrap_or_default().is_empty() {
+        battle.advance_ticks(1);
+    }
+    battle
+        .issue_move_order(MovementOrder {
+            unit_id: "a0".to_owned(),
+            destination: BattlePoint::new(66_000, 25_000),
+        })
+        .unwrap();
+    battle
+}
+
 struct View {
     x: f32,
     z: f32,
@@ -199,10 +227,31 @@ fn scenes() -> Vec<Scene> {
             selected: &[],
         },
         Scene {
+            name: "aftermath",
+            battle: engage(forest(), &all),
+            ticks: 700,
+            view: field(6.0, 50_000.0, 42_000.0),
+            selected: &[],
+        },
+        Scene {
             name: "charge",
             battle: engage(forest(), &all),
             ticks: 26,
             view: field(8.0, 36_000.0, 80_000.0),
+            selected: &[],
+        },
+        Scene {
+            name: "clash",
+            battle: engage(forest(), &all),
+            ticks: 56,
+            view: field(8.0, 60_000.0, 81_000.0),
+            selected: &["a3"],
+        },
+        Scene {
+            name: "rout",
+            battle: engage(forest(), &all),
+            ticks: 1_100,
+            view: field(2.6, 50_000.0, 50_000.0),
             selected: &[],
         },
         Scene {
@@ -238,6 +287,13 @@ fn scenes() -> Vec<Scene> {
             battle: works(SiegeProfile::PalisadeV1),
             ticks: 0,
             view: field(7.0, 50_000.0, 60_000.0),
+            selected: &[],
+        },
+        Scene {
+            name: "ladders",
+            battle: escalade(),
+            ticks: 90,
+            view: field(8.0, 50_000.0, 26_000.0),
             selected: &[],
         },
         Scene {
@@ -476,11 +532,52 @@ fn bench(studio: &Studio) {
     }
 }
 
+/// What a crowd shares and what each frame takes, from one soldier to a mass battle.
+fn crowd(studio: &Studio) {
+    let one = |soldiers| {
+        let unit = TacticalUnit::new(
+            "a",
+            BattleSide::Attacker,
+            soldiers,
+            BattlePoint::new(50_000, 80_000),
+            Formation::Line { files: 28 },
+            450,
+        )
+        .with_unit_kind(UnitKind::Spearmen);
+        TacticalBattle::new(FlatBattlefield::new(100_000, 100_000), vec![unit])
+            .expect("one unit")
+            .start()
+    };
+    for (name, battle, zoom) in [
+        ("one soldier", one(1), 9.0),
+        ("one formation", one(110), 9.0),
+        ("mass battle", Scenario::Large.build(), 1.0),
+    ] {
+        let mut scene = Scene {
+            name: "crowd",
+            battle,
+            ticks: 2,
+            view: Some(View {
+                x: 50_000.0,
+                z: if zoom > 1.0 { 80_000.0 } else { 50_000.0 },
+                zoom,
+            }),
+            selected: &[],
+        };
+        let mut renderer = studio.renderer();
+        play(studio, &mut renderer, &mut scene);
+        println!("{name}: {:?}", renderer.soldier_cost());
+    }
+}
+
 fn main() {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let studio = Studio::open();
     match arguments.split_first() {
-        Some((first, _)) if first == "--bench" => bench(&studio),
+        Some((first, _)) if first == "--bench" => {
+            crowd(&studio);
+            bench(&studio);
+        }
         Some((directory, wanted)) => {
             std::fs::create_dir_all(directory).expect("a writable directory");
             for mut scene in scenes() {
@@ -491,7 +588,7 @@ fn main() {
                 play(&studio, &mut renderer, &mut scene);
                 let path = Path::new(directory).join(format!("{}.png", scene.name));
                 studio.save(&path);
-                println!("{}", path.display());
+                println!("{}: {:?}", path.display(), renderer.soldiers());
             }
         }
         None => eprintln!("usage: battle_capture <directory> [scene ...] | --bench"),

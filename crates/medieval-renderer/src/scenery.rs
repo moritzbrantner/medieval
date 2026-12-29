@@ -99,7 +99,7 @@ fn layout_hash(siege: &RenderSiegeSnapshot) -> u64 {
 
 /// The packs a battle needs.
 pub(crate) fn packs(snapshot: &BattleRenderSnapshot) -> Vec<ArtPack> {
-    let mut packs = vec![ArtPack::Field];
+    let mut packs = vec![ArtPack::Field, ArtPack::Army];
     if snapshot.siege.is_some() {
         packs.push(ArtPack::Castle);
     }

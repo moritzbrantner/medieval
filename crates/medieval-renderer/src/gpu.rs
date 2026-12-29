@@ -7,7 +7,6 @@ use bytemuck::{Pod, Zeroable};
 use medieval_core::{FlatBattlefield, TacticalTerrain};
 use wgpu::util::DeviceExt;
 
-mod character;
 mod ground;
 pub(crate) mod material;
 pub(crate) mod models;
@@ -15,24 +14,27 @@ mod pipelines;
 mod scene;
 mod shadow;
 pub(crate) mod shapes;
+mod soldiers;
 mod world_instance;
 
 use crate::{
     ArtPack, AtmospherePackage, AtmosphereProfile, BattleRenderSnapshot, Camera3d,
-    character_assets::{CavalryPackage, CharacterAssetPack, CharacterMeshAsset},
+    camera::Frustum,
+    crowd::{Crowd, SoldierBatches, View},
+    figures::LEVELS,
     heraldry::HeraldryPackage,
     marks::{self, Marks},
     scenery::{self, Density, StillKey},
-    soldier_motion::{POSE_PALETTE_BLOCKS, SoldierRig},
     terrain::Ground,
     vfx::{VfxBudget, VfxStats},
 };
-use character::{CAVALRY_ARCHETYPE, CharacterGpuBatch};
 use ground::GroundBatch;
 use models::{Batches, InstanceBatches, ModelLibrary};
 use pipelines::{DEPTH_FORMAT, PipelineMaker, Pipelines};
 use scene::{GpuSceneInstances, gpu_instances};
 use shadow::{FrameUniform, ShadowMap, frame_uniform};
+pub use soldiers::SoldierCost;
+use soldiers::SoldierGpu;
 pub(crate) use world_instance::GpuWorldInstance;
 use world_instance::create_world_instance_buffer;
 
@@ -47,9 +49,20 @@ const GATE_SWING_SECONDS: f32 = 2.4;
 const COMMON_SHADER: &str = include_str!("shaders/common.wgsl");
 const SKY_SHADER: &str = include_str!("shaders/sky.wgsl");
 const GROUND_SHADER: &str = include_str!("shaders/ground.wgsl");
+const MATERIAL_SHADER: &str = include_str!("shaders/material.wgsl");
 const MODELS_SHADER: &str = include_str!("shaders/models.wgsl");
-const CHARACTERS_SHADER: &str = include_str!("shaders/characters.wgsl");
+const SOLDIERS_SHADER: &str = include_str!("shaders/soldiers.wgsl");
 const EFFECTS_SHADER: &str = include_str!("shaders/effects.wgsl");
+
+/// A shader with what it builds on.
+fn module(source: &str) -> String {
+    let material = if source.contains("material_sampler") {
+        MATERIAL_SHADER
+    } else {
+        ""
+    };
+    [COMMON_SHADER, material, source].concat()
+}
 
 /// What a device draws with, by what it can afford.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -62,6 +75,8 @@ pub struct RenderQuality {
     pub plain: bool,
     /// Plants and rocks beyond the battlefield.
     pub surroundings: u32,
+    /// Soldiers at their coarsest, near or far.
+    pub plain_soldiers: bool,
 }
 
 impl RenderQuality {
@@ -70,6 +85,7 @@ impl RenderQuality {
         shadow_size: 4_096,
         plain: false,
         surroundings: 760,
+        plain_soldiers: false,
     };
     /// For adapters that draw on the processor.
     pub const SOFTWARE: Self = Self {
@@ -77,6 +93,7 @@ impl RenderQuality {
         shadow_size: 0,
         plain: true,
         surroundings: 28,
+        plain_soldiers: true,
     };
 
     #[must_use]
@@ -224,10 +241,11 @@ pub struct GpuBattleRenderer {
     effect_capacity: usize,
     box_count: u32,
     puff_count: u32,
-    character_batches: [CharacterGpuBatch; 3],
-    rigs: [SoldierRig; 3],
+    pose_layout: wgpu::BindGroupLayout,
+    /// The men and their meshes, once their pack is here.
+    soldiers: Option<(Crowd, SoldierGpu)>,
+    soldier_batches: SoldierBatches,
     heraldry: HeraldryPackage,
-    cavalry_package: CavalryPackage,
     /// Instance buffers reused by every snapshot upload.
     instances: GpuSceneInstances,
     instance_count: u32,
@@ -240,6 +258,16 @@ pub struct GpuBattleRenderer {
     vfx_stats: VfxStats,
     /// Width over height of the last rendered target, for the next upload.
     viewport_aspect: Cell<f32>,
+}
+
+/// How many the last upload has on the field, in view or not.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SoldierCount {
+    pub living: u32,
+    /// Those of the living who ride.
+    pub mounted: u32,
+    /// Bodies that still lie there.
+    pub fallen: u32,
 }
 
 /// What drawing needs of the last snapshot.
@@ -267,8 +295,8 @@ impl GpuBattleRenderer {
         target_format: wgpu::TextureFormat,
         quality: RenderQuality,
     ) -> Self {
-        let assets = CharacterAssetPack::load()
-            .expect("packaged Medieval character assets must satisfy their checked-in contract");
+        let heraldry = HeraldryPackage::packaged()
+            .expect("packaged heraldry satisfies its checked-in contract");
         let uniform = |binding| wgpu::BindGroupLayoutEntry {
             binding,
             visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
@@ -323,7 +351,7 @@ impl GpuBattleRenderer {
         );
         let palette_buffer = buffer(
             "Medieval heraldry palette",
-            bytemuck::bytes_of(&assets.palette),
+            bytemuck::cast_slice(&heraldry.tinctures()),
         );
         let atmosphere_buffer = buffer(
             "Medieval battle atmosphere",
@@ -363,15 +391,7 @@ impl GpuBattleRenderer {
             layout: &caster_layout,
             entries: &[entry(0, &camera_buffer), entry(3, &frame_buffer)],
         });
-        let pose_layout_entries: [wgpu::BindGroupLayoutEntry; POSE_PALETTE_BLOCKS] =
-            std::array::from_fn(|block| wgpu::BindGroupLayoutEntry {
-                visibility: wgpu::ShaderStages::VERTEX,
-                ..uniform(block as u32)
-            });
-        let pose_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("Medieval character animation pose layout"),
-            entries: &pose_layout_entries,
-        });
+        let pose_layout = soldiers::pose_layout(device);
         let library = ModelLibrary::new(device, queue);
         let ground = GroundBatch::new(device);
         let pipelines = PipelineMaker {
@@ -383,20 +403,6 @@ impl GpuBattleRenderer {
             caster_globals: &caster_layout,
         }
         .make(library.layout(), ground.layout(), &pose_layout);
-        let character_batch = |label, mesh: &CharacterMeshAsset| {
-            CharacterGpuBatch::new(
-                device,
-                label,
-                &mesh.vertices,
-                &mesh.rig.pose_palette(),
-                &pose_layout,
-            )
-        };
-        let character_batches = [
-            character_batch("Medieval soldier mesh", &assets.soldier),
-            character_batch("Medieval archer mesh", &assets.archer),
-            character_batch("Medieval cavalry mesh", &assets.cavalry),
-        ];
         Self {
             device: device.clone(),
             queue: queue.clone(),
@@ -429,10 +435,10 @@ impl GpuBattleRenderer {
             effect_capacity: INITIAL_INSTANCE_CAPACITY,
             box_count: 0,
             puff_count: 0,
-            character_batches,
-            rigs: assets.rigs(),
-            heraldry: assets.heraldry.clone(),
-            cavalry_package: assets.cavalry_package.clone(),
+            pose_layout,
+            soldiers: None,
+            soldier_batches: SoldierBatches::default(),
+            heraldry,
             instances: GpuSceneInstances::default(),
             instance_count: 0,
             snapshot: None,
@@ -462,13 +468,20 @@ impl GpuBattleRenderer {
         if self.loaded.contains(&pack) {
             return Ok(());
         }
-        self.library
-            .load(&self.device, &self.queue, tar)
-            .and_then(|()| {
-                self.ground
-                    .dress(&self.device, &self.queue, self.library.art())
+        let (device, queue) = (&self.device, &self.queue);
+        let loaded = if pack == ArtPack::Army {
+            self.library.load_army(device, queue, tar).map(|army| {
+                self.soldiers = Some((
+                    Crowd::new(army.clips.clone()),
+                    SoldierGpu::new(device, queue, &self.pose_layout, &army),
+                ));
             })
-            .map_err(|error| format!("{}: {error}", pack.path()))?;
+        } else {
+            self.library
+                .load(device, queue, tar)
+                .and_then(|()| self.ground.dress(device, queue, self.library.art()))
+        };
+        loaded.map_err(|error| format!("{}: {error}", pack.path()))?;
         self.loaded.push(pack);
         self.still_key = None;
         Ok(())
@@ -533,15 +546,7 @@ impl GpuBattleRenderer {
             .write(device, queue, bytemuck::cast_slice(&self.marks.indices));
 
         let mut instances = std::mem::take(&mut self.instances);
-        gpu_instances(
-            snapshot,
-            &ground,
-            &self.rigs,
-            heraldry,
-            aspect,
-            self.vfx_budget,
-            &mut instances,
-        );
+        gpu_instances(snapshot, aspect, self.vfx_budget, &mut instances);
         self.vfx_stats = instances.vfx;
         let effects = instances.boxes.len() + instances.puffs.len();
         if effects > self.effect_capacity {
@@ -558,22 +563,33 @@ impl GpuBattleRenderer {
         }
         self.box_count = instances.boxes.len() as u32;
         self.puff_count = instances.puffs.len() as u32;
-        for (batch, character_instances) in self
-            .character_batches
-            .iter_mut()
-            .zip(instances.characters.iter())
-        {
-            batch.upload(device, queue, character_instances);
+        if let Some((crowd, soldiers)) = &mut self.soldiers {
+            crowd.advance(snapshot, seconds);
+            let projection = snapshot
+                .camera
+                .projection_on_terrain(snapshot.battlefield, snapshot.terrain);
+            let view = View {
+                ground: &ground,
+                tan_half_fov: projection.tan_half_fov_y,
+                frustum: &Frustum::new(projection, aspect),
+                heraldry,
+                finest: if self.quality.plain_soldiers {
+                    LEVELS - 1
+                } else {
+                    0
+                },
+            };
+            crowd.draw(&view, &mut self.soldier_batches);
+            soldiers.upload(device, queue, &self.soldier_batches);
         }
         self.instances = instances;
         self.instance_count = self.box_count
             + self.puff_count
             + self.moving_batches.len() as u32
             + self
-                .character_batches
-                .iter()
-                .map(|batch| batch.instance_count)
-                .sum::<u32>();
+                .soldiers
+                .as_ref()
+                .map_or(0, |(_, soldiers)| soldiers.drawn());
         self.snapshot = Some(Seen {
             camera: snapshot.camera,
             battlefield: snapshot.battlefield,
@@ -675,8 +691,10 @@ impl GpuBattleRenderer {
         for batches in [&self.still, &self.moving] {
             batches.draw(&mut pass, &self.library, false, true);
         }
-        pass.set_pipeline(&self.pipelines.characters);
-        self.draw_characters(&mut pass);
+        if let Some((_, soldiers)) = &self.soldiers {
+            pass.set_pipeline(&self.pipelines.soldiers);
+            soldiers.draw(&mut pass, &self.library, 0);
+        }
         if self.box_count > 0 {
             pass.set_pipeline(&self.pipelines.boxes);
             pass.set_vertex_buffer(0, self.effect_buffer.slice(..));
@@ -735,19 +753,9 @@ impl GpuBattleRenderer {
                 batches.draw(&mut pass, &self.library, cutout, true);
             }
         }
-        pass.set_pipeline(&self.pipelines.character_shadows);
-        self.draw_characters(&mut pass);
-    }
-
-    fn draw_characters(&self, pass: &mut wgpu::RenderPass<'_>) {
-        for batch in &self.character_batches {
-            if batch.instance_count == 0 {
-                continue;
-            }
-            pass.set_vertex_buffer(0, batch.vertex_buffer.slice(..));
-            pass.set_bind_group(1, &batch.pose_bind_group, &[]);
-            pass.set_vertex_buffer(1, batch.instance_buffer.slice(..));
-            pass.draw(0..batch.vertex_count, 0..batch.instance_count);
+        if let Some((_, soldiers)) = &self.soldiers {
+            pass.set_pipeline(&self.pipelines.soldier_shadows);
+            soldiers.draw(&mut pass, &self.library, 1);
         }
     }
 
@@ -785,16 +793,29 @@ impl GpuBattleRenderer {
         self.ground.vertex_count()
     }
 
-    /// The package drawing core `Knights` units in this renderer.
+    /// The soldiers of the last upload; none before their pack is loaded.
     #[must_use]
-    pub const fn cavalry_package(&self) -> &CavalryPackage {
-        &self.cavalry_package
+    pub fn soldiers(&self) -> SoldierCount {
+        let [living, mounted, fallen] = self
+            .soldiers
+            .as_ref()
+            .map_or([0; 3], |(crowd, _)| crowd.count());
+        SoldierCount {
+            living,
+            mounted,
+            fallen,
+        }
     }
 
-    /// Mounted soldiers (living and fallen) in the last uploaded snapshot.
+    /// What drawing the soldiers of the last upload costs, for measurements.
     #[must_use]
-    pub const fn cavalry_instance_count(&self) -> u32 {
-        self.character_batches[CAVALRY_ARCHETYPE].instance_count
+    pub fn soldier_cost(&self) -> SoldierCost {
+        self.soldiers
+            .as_ref()
+            .map_or_else(SoldierCost::default, |(_, soldiers)| SoldierCost {
+                texture_bytes: self.library.texture_bytes("battle-army"),
+                ..soldiers.cost()
+            })
     }
 
     /// Battle VFX selection of the last upload.

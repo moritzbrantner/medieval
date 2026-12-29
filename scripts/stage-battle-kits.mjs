@@ -7,7 +7,8 @@
 // releases are rolling: one that was published anew fails here until its pin is moved (--pin). A
 // pack holds the scenes as the release has them, with `pack.json` naming them. `dropMips` leaves
 // out that many of the largest texture levels: the battle's camera never comes close enough to
-// show them, and they are three quarters of the download.
+// show them, and they are three quarters of the download. `attachments` are a kit's own descriptions,
+// put in as <name>.json.
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -136,8 +137,17 @@ await mkdir(out, { recursive: true });
 for (const [name, groups] of Object.entries(plan.packs)) {
   const files = new Map();
   const scenes = {};
-  for (const { kit, scenes: keys, dropMips: drop } of groups) {
+  for (const { kit, scenes: keys, dropMips: drop, attachments = [] } of groups) {
     const kitFiles = kits.get(kit);
+    if (attachments.length > 0) {
+      const { assets } = JSON.parse(kitFiles.get("manifest.json").toString("utf8"));
+      const known = assets.flatMap((asset) => asset.attachments ?? []);
+      for (const name of attachments) {
+        const file = known.find((attachment) => attachment.name === name);
+        if (!file) throw new Error(`${kit} has no ${name}`);
+        files.set(`${name}.json`, kitFiles.get(file.path));
+      }
+    }
     for (const key of keys) {
       const file = `scenes/${key}.gltf`;
       const scene = kitFiles.get(file);

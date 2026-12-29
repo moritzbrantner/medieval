@@ -5,9 +5,9 @@ struct CameraUniform {
     forward_far: vec4<f32>,
 };
 
-// Eight heraldry palette slots of seven material roles each.
-struct CharacterPalette {
-    colors: array<vec4<f32>, 56>,
+// Eight heraldry palette slots: the field's tincture and the charge's.
+struct Tinctures {
+    colors: array<vec4<f32>, 16>,
 };
 
 // Set for adapters that draw on the processor: the same scene with one sample where others take
@@ -42,7 +42,7 @@ struct FrameUniform {
 };
 
 @group(0) @binding(0) var<uniform> camera: CameraUniform;
-@group(0) @binding(1) var<uniform> character_palette: CharacterPalette;
+@group(0) @binding(1) var<uniform> tinctures: Tinctures;
 @group(0) @binding(2) var<uniform> atmosphere: AtmosphereUniform;
 @group(0) @binding(3) var<uniform> frame: FrameUniform;
 @group(0) @binding(4) var shadow_map: texture_depth_2d;
@@ -218,10 +218,10 @@ fn heraldic_charge(division: u32, uv: vec2<f32>) -> bool {
 
 // Field or charge tincture of a heraldry code at `uv`.
 fn heraldry_tincture(code: u32, uv: vec2<f32>) -> vec3<f32> {
-    let base = (code % 16u) * 7u;
+    let base = (code % 16u) * 2u;
     if heraldic_charge(code / 16u, clamp(uv, vec2<f32>(0.0), vec2<f32>(1.0))) {
-        return character_palette.colors[base + 1u].rgb;
+        return tinctures.colors[base + 1u].rgb;
     }
-    return character_palette.colors[base].rgb;
+    return tinctures.colors[base].rgb;
 }
 
