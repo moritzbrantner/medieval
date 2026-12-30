@@ -1,2 +1,6 @@
 # Online Battle content hashes must match on every platform.
 crates/medieval-renderer/assets/characters/* -text
+
+# Built by kits/*.ts, named by their contents.
+/assets/kits/** -text -diff linguist-generated
+/kits/sources/** -text -diff linguist-vendored

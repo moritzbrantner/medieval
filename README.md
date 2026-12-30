@@ -42,8 +42,9 @@ cargo install tauri-cli --version "^2.0.0" --locked
 cargo tauri dev
 ```
 
-The first line fetches the battle's art from asset-tooling's pinned releases into `web/battle-kits/`
-([Battle art](docs/BATTLE-ARCHITECTURE.md#battle-art)); a build without it opens no battle.
+The first line puts the battle's art into `web/battle-kits/`
+([Battle art](docs/BATTLE-ARCHITECTURE.md#battle-art)): the soldiers from this repository ([`kits/`](kits/README.md)),
+the land and the castle from asset-tooling's pinned releases. A build without it opens no battle.
 
 Validation:
 

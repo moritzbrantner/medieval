@@ -25,8 +25,7 @@
       "sha256": "39a0b11606723b9bc81382b22b550baa79d94d44ae51a984474da70177c51fe1"
     },
     "battle-army": {
-      "tar": "battle-army.kit.tar",
-      "sha256": "6b28bc9615b3142794e23c430bffd1fd72bc272a9f1ddfbf4c450858abb8405a"
+      "folder": "assets/kits/battle-army"
     }
   },
   "packs": {
