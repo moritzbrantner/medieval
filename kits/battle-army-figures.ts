@@ -1,7 +1,7 @@
 // The soldiers of a mass battle (kits/battle-army.md): which movements each kind has, made of the humanoid kit's recordings,
 // and the mounted one, whose rider and horse share one skeleton so that a game draws a horseman as it draws a man on foot.
 import type { Document, Mesh, Primitive } from "asset-tooling/gltf.ts";
-import { add, copyPose, cross, denseClip, dot, length, lerp, nlerp, qinv, qmul, qunit, restPoseOf, rigOf, rotate, scale, sub, turnBetween, unit, worldOf, writeClip, type DenseClip, type Pose, type Q4, type Rig, type V3 } from "./skeletal-clip.js";
+import { add, copyPose, cross, denseClip, dot, length, lerp, nlerp, qinv, qmul, qunit, restPoseOf, rigOf, rotate, scale, sub, turnBetween, unit, worldOf, writeClip, type DenseClip, type Pose, type Q4, type Rig, type V3 } from "asset-tooling/skeletal-clip.ts";
 
 export const FOOT_SOLDIERS = ["levy", "spearman", "archer"] as const;
 export const ARMY = [...FOOT_SOLDIERS, "knight"] as const;
