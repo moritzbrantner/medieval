@@ -10,6 +10,7 @@ A campaign and battle strategy game with a deterministic Rust simulation, for de
 - `src-tauri`, `web-wasm` and `web-battle-wasm` are platform adapters. `web/` is menus, campaign presentation and input. None of them decides a rule. A transition both platforms need (ending the player's turn, advancing a battle against the opponent, opening a campaign battle) is one core method, not the same steps in each adapter.
 - `docs/BATTLE-ARCHITECTURE.md` is binding for the 3D battle. `docs/PROVINCE-DEFINITIONS.md` covers the validated campaign content; province IDs stay stable when names change.
 - Desktop and WebGPU browser are the targets. Mobile is deferred.
+- The soldiers are made in Blender by the recipes in `kits/` (`kits/README.md`) and committed in `assets/kits/`; `scripts/stage-battle-kits.mjs` packs them. Land and castle are shared releases, pinned in `scripts/battle-kits.json`.
 - This is an original work. Use no code, names or assets of the Total War games.
 
 ## Checks

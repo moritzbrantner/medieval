@@ -1,16 +1,16 @@
-// Fetches the pinned asset-tooling releases the battle draws with and stages what it uses of them
+// Takes the kits the battle draws with and stages what it uses of them
 // as web/battle-kits/<pack>.tar, for the page and for the desktop bundle.
 //
 //   node scripts/stage-battle-kits.mjs [--pin] [--from KIT=TAR ...]
 //
-// scripts/battle-kits.json names the releases with their SHA-256 and lists each pack's scenes. The
-// releases are rolling: one that was published anew fails here until its pin is moved (--pin). A
-// pack holds the scenes as the release has them, with `pack.json` naming them. `dropMips` leaves
-// out that many of the largest texture levels: the battle's camera never comes close enough to
-// show them, and they are three quarters of the download. `attachments` are a kit's own descriptions,
-// put in as <name>.json.
+// scripts/battle-kits.json names the kits and lists each pack's scenes. The game's own kit lies in this
+// repository (`folder`, see kits/README.md). The others are asset-tooling releases with their SHA-256.
+// They are rolling: one that was published anew fails here until its pin is moved (--pin). A pack
+// holds the scenes as the kit has them, with `pack.json` naming them. `dropMips` leaves out that many
+// of the largest texture levels: the battle's camera never comes close enough to show them, and they
+// are three quarters of the download. `attachments` are a kit's own descriptions, put in as <name>.json.
 import { createHash } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 const root = path.resolve(import.meta.dirname, "..");
@@ -39,7 +39,7 @@ async function release(kit) {
     await writeFile(cached, bytes);
   }
   const found = sha256(bytes);
-  if (pinning) plan.kits[kit].sha256 = found;
+  if (pinning && pinned) plan.kits[kit].sha256 = found;
   else if (found !== pinned && !local.has(kit)) {
     throw new Error(`${kit}: SHA-256 ${found}, pinned ${pinned} (published anew? look at it, then run with --pin)`);
   }
@@ -128,8 +128,20 @@ function dropMips(file, drop) {
   return Buffer.concat(chunks);
 }
 
+async function own(folder) {
+  const files = new Map();
+  for (const entry of await readdir(path.join(root, folder), { recursive: true, withFileTypes: true })) {
+    if (!entry.isFile()) continue;
+    const file = path.join(entry.parentPath, entry.name);
+    files.set(path.relative(path.join(root, folder), file).split(path.sep).join("/"), await readFile(file));
+  }
+  return files;
+}
+
 const kits = new Map();
-for (const kit of Object.keys(plan.kits)) kits.set(kit, unpack(await release(kit)));
+for (const [kit, { folder }] of Object.entries(plan.kits)) {
+  kits.set(kit, folder && !local.has(kit) ? await own(folder) : unpack(await release(kit)));
+}
 if (pinning) await writeFile(pinFile, `${JSON.stringify(plan, null, 2)}\n`);
 
 const out = path.join(root, "web/battle-kits");

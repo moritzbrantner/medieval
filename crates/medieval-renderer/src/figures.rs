@@ -1,4 +1,4 @@
-//! The soldiers of asset-tooling's `battle-army` kit: their meshes by level of detail, and their
+//! The soldiers of the `battle-army` kit: their meshes by level of detail, and their
 //! clips baked into one table of joint turns and places the GPU looks poses up in.
 
 use std::collections::HashMap;

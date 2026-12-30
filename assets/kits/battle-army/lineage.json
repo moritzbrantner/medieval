@@ -1,0 +1,48 @@
+{
+  "release": "battle-army",
+  "recipe": {
+    "script": "adapters/blender/battle_army.py",
+    "sha256": "6377078fb6dc4467757ca6974b717d19b7bf4d7b744e084ed20c2e23af385a03",
+    "blenderVersion": "5.3.0"
+  },
+  "sources": {
+    "assets/authored/battle-army/dressed.glb": "21fac8cd1ae3b7f086fe7159f20fd8126b3af2ae2fe0752e9eceb611f1ac700d",
+    "assets/authored/battle-army/horse.glb": "bf44d0cd3be3722ca44c3458920a610598efe64a6e8b0e7e3f69239e54b62d82",
+    "assets/authored/battle-army/motions.glb": "99320f878e89d6f8f578ec6744dfc2f82c3c32f54b41ddf908d7c1ed8d136a51"
+  },
+  "provenance": "soldiers: MakeHuman base mesh and skin (CC0) dressed by first-party recipes; horse: the animal animation kit, after Quaternius (CC0); movements: the humanoid animation kit (CMU motion capture, free to use; Universal Animation Library, CC0) and the animal kit's own",
+  "soldiers": {
+    "levy": {
+      "triangles": [
+        940,
+        325,
+        169
+      ],
+      "joints": 23
+    },
+    "spearman": {
+      "triangles": [
+        1036,
+        349,
+        185
+      ],
+      "joints": 23
+    },
+    "archer": {
+      "triangles": [
+        996,
+        339,
+        183
+      ],
+      "joints": 23
+    },
+    "knight": {
+      "triangles": [
+        1972,
+        711,
+        351
+      ],
+      "joints": 52
+    }
+  }
+}

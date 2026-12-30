@@ -1,4 +1,4 @@
-//! The battle's art: packs of asset-tooling kit scenes, read into meshes and textures.
+//! The battle's art: packs of kit scenes, read into meshes and textures.
 //!
 //! `scripts/stage-battle-kits.mjs` puts the packs beside the page (`web/battle-kits/`), which the
 //! desktop bundle carries too. A pack is a plain tar of glTF scenes with their buffers and KTX2
