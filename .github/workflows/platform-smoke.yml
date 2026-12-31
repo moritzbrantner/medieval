@@ -38,8 +38,9 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: lts/*
-      - name: Stage the battle's art from the pinned releases
-        run: node scripts/stage-battle-kits.mjs
+      - name: Fetch the pinned kits and stage the battle's art
+        shell: bash
+        run: scripts/fetch-kits.sh && node scripts/stage-battle-kits.mjs
 
       - name: Compile native application shell in release mode
         run: cargo build --locked --package medieval --release

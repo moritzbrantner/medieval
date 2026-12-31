@@ -181,7 +181,7 @@ fn load_missing_art(
             .get(pack.path().to_owned())
             .ok_or_else(|| {
                 format!(
-                    "{} is not in this build; run `node scripts/stage-battle-kits.mjs` before building",
+                    "{} is not in this build; run `scripts/fetch-kits.sh && node scripts/stage-battle-kits.mjs` before building",
                     pack.path()
                 )
             })?;
