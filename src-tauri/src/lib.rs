@@ -1,5 +1,6 @@
 use std::{
     fs,
+    io::Write,
     path::{Path, PathBuf},
     sync::{Mutex, MutexGuard},
 };
@@ -86,11 +87,25 @@ fn decode_session_document(document: &str) -> Result<GameSession, String> {
     })
 }
 
+/// Puts a backup that decoded back in the place of the save it stands in for.
+fn restore_backup(backup: &Path, path: &Path) -> Result<(), String> {
+    fs::rename(backup, path).map_err(|error| {
+        format!(
+            "validated campaign save backup {} but could not recover it to {}: {error}",
+            backup.display(),
+            path.display()
+        )
+    })
+}
+
 fn load_session_from_path(path: &Path) -> Result<GameSession, String> {
-    match fs::read_to_string(path) {
-        Ok(document) => decode_session_document(&document),
+    let backup = path.with_extension("json.bak");
+    let save_error = match fs::read_to_string(path) {
+        Ok(document) => match decode_session_document(&document) {
+            Ok(loaded) => return Ok(loaded),
+            Err(error) => error,
+        },
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            let backup = path.with_extension("json.bak");
             let backup_document = fs::read_to_string(&backup).map_err(|backup_error| {
                 if backup_error.kind() == std::io::ErrorKind::NotFound {
                     format!("could not read campaign save {}: {error}", path.display())
@@ -103,25 +118,46 @@ fn load_session_from_path(path: &Path) -> Result<GameSession, String> {
             })?;
 
             let loaded = decode_session_document(&backup_document)?;
-            fs::rename(&backup, path).map_err(|recovery_error| {
-                format!(
-                    "validated campaign save backup {} but could not recover it to {}: {recovery_error}",
-                    backup.display(),
-                    path.display()
-                )
-            })?;
-            Ok(loaded)
+            restore_backup(&backup, path)?;
+            return Ok(loaded);
         }
-        Err(error) => Err(format!(
-            "could not read campaign save {}: {error}",
-            path.display()
-        )),
-    }
+        Err(error) => format!("could not read campaign save {}: {error}", path.display()),
+    };
+
+    // The save is there but unusable, as after a power loss that kept its name and lost its
+    // data. The previous save is still good if it survived as the backup.
+    let Some(loaded) = fs::read_to_string(&backup)
+        .ok()
+        .and_then(|document| decode_session_document(&document).ok())
+    else {
+        return Err(save_error);
+    };
+    restore_backup(&backup, path)?;
+    Ok(loaded)
 }
 
 fn load_into_session(session: &mut GameSession, path: &Path) -> Result<(), String> {
     let loaded = load_session_from_path(path)?;
     *session = loaded;
+    Ok(())
+}
+
+/// Writes a file and returns only once its data is on the disk.
+fn write_file_durably(path: &Path, contents: &str) -> std::io::Result<()> {
+    let mut file = fs::File::create(path)?;
+    file.write_all(contents.as_bytes())?;
+    file.sync_all()
+}
+
+/// Makes the renames and removals inside a directory survive a power loss.
+#[cfg(unix)]
+fn sync_directory(directory: &Path) -> std::io::Result<()> {
+    fs::File::open(directory)?.sync_all()
+}
+
+/// Windows cannot flush a directory; NTFS journals the renames itself.
+#[cfg(not(unix))]
+fn sync_directory(_directory: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
@@ -136,14 +172,17 @@ fn write_save_document(path: &Path, document: &str) -> Result<(), String> {
         )
     })?;
 
+    // The new save must be on the disk before anything is renamed: a rename can outlive a power
+    // loss that the data of the renamed file does not.
     let temporary = path.with_extension("json.tmp");
     let backup = path.with_extension("json.bak");
-    fs::write(&temporary, document).map_err(|error| {
-        format!(
+    if let Err(error) = write_file_durably(&temporary, document) {
+        let _ = fs::remove_file(&temporary);
+        return Err(format!(
             "could not write temporary campaign save {}: {error}",
             temporary.display()
-        )
-    })?;
+        ));
+    }
 
     let had_existing = path.exists();
     if had_existing {
@@ -174,7 +213,9 @@ fn write_save_document(path: &Path, document: &str) -> Result<(), String> {
         ));
     }
 
-    if had_existing {
+    // The save is installed, so a directory that cannot be flushed does not fail it. The backup
+    // goes only once the renames are on the disk; left behind, the next save clears it.
+    if sync_directory(parent).is_ok() {
         let _ = fs::remove_file(&backup);
     }
     Ok(())
@@ -748,6 +789,104 @@ mod tests {
         assert!(load_session_from_path(&path).is_err());
         assert!(!path.exists());
         assert!(backup.exists());
+        remove_test_directory(&path);
+    }
+
+    fn saved_document(session: &GameSession) -> String {
+        let path = test_save_path("campaign-save.json");
+        save_session_to_path(session, &path).unwrap();
+        let document = fs::read_to_string(&path).unwrap();
+        remove_test_directory(&path);
+        document
+    }
+
+    fn advanced_session() -> GameSession {
+        let mut session = GameSession::default();
+        session.campaign.end_turn().unwrap();
+        session
+    }
+
+    /// What a power loss can leave of a save whose data never reached the disk.
+    fn damaged_saves() -> Vec<(&'static str, Vec<u8>)> {
+        let newer = saved_document(&advanced_session()).into_bytes();
+        vec![
+            ("empty", Vec::new()),
+            ("truncated", newer[..newer.len() / 2].to_vec()),
+            ("zero-filled", vec![0; newer.len()]),
+            ("not JSON", b"{broken".to_vec()),
+            ("not text", vec![0xff, 0xfe, 0x00, 0x9f]),
+        ]
+    }
+
+    #[test]
+    fn damaged_save_falls_back_to_the_backup() {
+        let expected = GameSession::default();
+        let previous = saved_document(&expected);
+        for (damage, bytes) in damaged_saves() {
+            let path = test_save_path("campaign-save.json");
+            let backup = path.with_extension("json.bak");
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&backup, &previous).unwrap();
+            fs::write(&path, &bytes).unwrap();
+
+            let loaded = load_session_from_path(&path);
+
+            assert_eq!(loaded.as_ref(), Ok(&expected), "{damage}");
+            assert_eq!(fs::read_to_string(&path).unwrap(), previous, "{damage}");
+            assert!(!backup.exists(), "{damage}");
+            remove_test_directory(&path);
+        }
+    }
+
+    #[test]
+    fn damaged_save_without_a_usable_backup_reports_the_error_of_the_save() {
+        for (damage, bytes) in damaged_saves() {
+            for broken_backup in [None, Some("{\"schemaVersion\":")] {
+                let path = test_save_path("campaign-save.json");
+                let backup = path.with_extension("json.bak");
+                fs::create_dir_all(path.parent().unwrap()).unwrap();
+                fs::write(&path, &bytes).unwrap();
+                if let Some(document) = broken_backup {
+                    fs::write(&backup, document).unwrap();
+                }
+                let expected = match std::str::from_utf8(&bytes) {
+                    Ok(document) => decode_session_document(document).unwrap_err(),
+                    Err(_) => format!("could not read campaign save {}", path.display()),
+                };
+
+                let error = load_session_from_path(&path).unwrap_err();
+
+                assert!(error.starts_with(&expected), "{damage}: {error}");
+                assert_eq!(fs::read(&path).unwrap(), bytes, "{damage}");
+                assert_eq!(backup.exists(), broken_backup.is_some(), "{damage}");
+                remove_test_directory(&path);
+            }
+        }
+    }
+
+    #[test]
+    fn save_after_recovering_the_backup_leaves_only_the_save() {
+        let path = test_save_path("campaign-save.json");
+        let directory = path.parent().unwrap();
+        fs::create_dir_all(directory).unwrap();
+        fs::write(
+            path.with_extension("json.bak"),
+            saved_document(&GameSession::default()),
+        )
+        .unwrap();
+        fs::write(&path, "").unwrap();
+        fs::write(path.with_extension("json.tmp"), "{\"schemaVersion\":").unwrap();
+
+        let mut session = load_session_from_path(&path).unwrap();
+        session.campaign.end_turn().unwrap();
+        save_session_to_path(&session, &path).unwrap();
+
+        let files: Vec<_> = fs::read_dir(directory)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(files, ["campaign-save.json"]);
+        assert_eq!(load_session_from_path(&path).unwrap(), session);
         remove_test_directory(&path);
     }
 
