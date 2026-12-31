@@ -57,7 +57,7 @@ test("interrupted staged saves validate and recover their backup before load suc
   );
   const backupReadIndex = loader.indexOf('path.with_extension("json.bak")');
   const validationIndex = loader.indexOf("decode_session_document(&backup_document)?");
-  const recoveryIndex = loader.indexOf("fs::rename(&backup, path)");
+  const recoveryIndex = loader.indexOf("restore_backup(&backup, path)");
 
   assert.ok(backupReadIndex >= 0, "missing primary saves must inspect the staged backup");
   assert.ok(validationIndex > backupReadIndex, "backup bytes must be Rust-validated");
