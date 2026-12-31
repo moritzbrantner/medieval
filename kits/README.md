@@ -22,4 +22,4 @@ That builds in `target/kits/battle-army`, checks what the kit may cost, and writ
 
 `sources/` holds what the build starts from: the dressed soldiers, the horse and the recorded clips. `node scripts/stage-battle-kits.mjs` packs what the game uses of the kit for the page and the desktop bundle.
 
-The land, the plants, the rocks and the castle are not here: other games use them too, so they are releases (`scripts/battle-kits.json`).
+The land, the plants, the rocks and the castle are not here: other games use them too, so they are releases, each pinned in `assets/kits/<release>.pin.json` and fetched by `scripts/fetch-kits.sh`.

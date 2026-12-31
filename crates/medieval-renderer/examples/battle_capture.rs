@@ -1,5 +1,5 @@
 //! Draws battles without a window: pictures for review and frame times for
-//! `docs/TACTICAL-PERFORMANCE.md`. Run `node scripts/stage-battle-kits.mjs` first.
+//! `docs/TACTICAL-PERFORMANCE.md`. Run `scripts/fetch-kits.sh && node scripts/stage-battle-kits.mjs` first.
 //!
 //! ```sh
 //! cargo run --release -p medieval-renderer --example battle_capture -- <directory> [scene ...]

@@ -705,10 +705,11 @@ scenes with KTX2 textures), instead of moving onto `render-engine` like the owne
   instancing with a table of baked poses does that;
 - the readers are 700 lines, and the browser build stays at 1.2 MB compressed.
 
-`scripts/battle-kits.json` pins the releases by SHA-256 and lists the scenes of each pack.
-`node scripts/stage-battle-kits.mjs` fetches them and writes `web/battle-kits/<pack>.tar`, without the
-largest texture level: the camera never comes close enough to show it. A release that was published anew
-fails there until somebody has looked at it and run the script with `--pin`.
+Each shared kit is pinned on one numbered build in `assets/kits/<release>.pin.json`, and
+`scripts/fetch-kits.sh` fetches them into `target/kits/`. `scripts/battle-kits.json` lists the scenes of each
+pack, and `node scripts/stage-battle-kits.mjs` writes `web/battle-kits/<pack>.tar`, without the
+largest texture level: the camera never comes close enough to show it. A kit that was published anew
+arrives as a pull request of Renovate that moves its pin, and CI builds the game with it.
 
 | Pack (`ArtPack`) | Holds | Size | Loaded |
 | --- | --- | ---: | --- |

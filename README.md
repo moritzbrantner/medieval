@@ -37,14 +37,14 @@ scenario matrix, subsystem work budgets, and advisory timing command.
 Prerequisites: rustup using the Rust toolchain channel in `rust-toolchain.toml`, plus the platform prerequisites for Tauri 2 on desktop.
 
 ```sh
-node scripts/stage-battle-kits.mjs
+scripts/fetch-kits.sh && node scripts/stage-battle-kits.mjs
 cargo install tauri-cli --version "^2.0.0" --locked
 cargo tauri dev
 ```
 
 The first line puts the battle's art into `web/battle-kits/`
 ([Battle art](docs/BATTLE-ARCHITECTURE.md#battle-art)): the soldiers from this repository ([`kits/`](kits/README.md)),
-the land and the castle from pinned releases that other games use too. A build without it opens no battle.
+the land and the castle from the releases that other games use too, each pinned in `assets/kits/<release>.pin.json`. A build without it opens no battle.
 
 Validation:
 

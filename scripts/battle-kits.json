@@ -1,39 +1,4 @@
 {
-  "kits": {
-    "greyhaven-terrain": {
-      "repository": "moenarch-games/kit-nature",
-      "tar": "greyhaven.terrain.tar",
-      "sha256": "4658d673c8994f2595c362e6085172402735e3e4f4222ef866fb0e27015e2898"
-    },
-    "greyhaven-trees": {
-      "repository": "moenarch-games/kit-nature",
-      "tar": "greyhaven-trees.kit.tar",
-      "sha256": "6369b09704dcb657710a9b6a10a7dccde8f3d89be21a2d90b3cd5c65a77d8681"
-    },
-    "greyhaven-pines": {
-      "repository": "moenarch-games/kit-nature",
-      "tar": "greyhaven-pines.kit.tar",
-      "sha256": "658ecda9cdf1d6d6f582be487ff2be27992b815e02db9db1f8ab1045bceb84a8"
-    },
-    "woodland-bushes": {
-      "repository": "moenarch-games/kit-nature",
-      "tar": "woodland-bushes.kit.tar",
-      "sha256": "e82d2c620f22f269fa87f9e52192887ff1f143b735f9a636c5e5554167d1dc4e"
-    },
-    "limestone-rocks": {
-      "repository": "moenarch-games/kit-nature",
-      "tar": "limestone-rocks.kit.tar",
-      "sha256": "85a08c46dab2d4265c885cadf218204e1f44c18b8822667d741ea6862db4ff2a"
-    },
-    "siege-castle": {
-      "repository": "moenarch-games/kit-places",
-      "tar": "siege-castle.kit.tar",
-      "sha256": "39a0b11606723b9bc81382b22b550baa79d94d44ae51a984474da70177c51fe1"
-    },
-    "battle-army": {
-      "folder": "assets/kits/battle-army"
-    }
-  },
   "packs": {
     "field": [
       {

@@ -1,49 +1,30 @@
-// Takes the kits the battle draws with and stages what it uses of them
-// as web/battle-kits/<pack>.tar, for the page and for the desktop bundle.
+// Stages what the battle uses of its kits as web/battle-kits/<pack>.tar, for the page and for the desktop bundle.
 //
-//   node scripts/stage-battle-kits.mjs [--pin] [--from KIT=TAR ...]
+//   scripts/fetch-kits.sh && node scripts/stage-battle-kits.mjs [--from KIT=TAR ...]
 //
-// scripts/battle-kits.json names the kits and lists each pack's scenes. The game's own kit lies in this
-// repository (`folder`, see kits/README.md). The others are releases of the
-// repository they name, with their SHA-256.
-// They are rolling: one that was published anew fails here until its pin is moved (--pin). A pack
-// holds the scenes as the kit has them, with `pack.json` naming them. `dropMips` leaves out that many
+// scripts/battle-kits.json lists each pack's scenes. A kit with a pin, assets/kits/<kit>.pin.json, is a release that
+// other games use too: scripts/fetch-kits.sh has put its archive into target/kits/<kit>/kit.tar. A kit without one is the
+// game's own and lies in assets/kits/<kit> (kits/README.md). --from takes a kit from another archive, to try a build of
+// it. A pack holds the scenes as the kit has them, with `pack.json` naming them. `dropMips` leaves out that many
 // of the largest texture levels: the battle's camera never comes close enough to show them, and they
 // are three quarters of the download. `attachments` are a kit's own descriptions, put in as <name>.json.
-import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 const root = path.resolve(import.meta.dirname, "..");
-const pinFile = path.join(root, "scripts/battle-kits.json");
-const cache = path.join(root, "target/battle-kits");
 const BLOCK = 512;
 
-const plan = JSON.parse(await readFile(pinFile, "utf8"));
-const pinning = process.argv.includes("--pin");
+const plan = JSON.parse(await readFile(path.join(root, "scripts/battle-kits.json"), "utf8"));
 const local = new Map(
   process.argv.flatMap((word, index, words) => (words[index - 1] === "--from" ? [word.split("=")] : [])),
 );
 
-const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
-
 async function release(kit) {
-  const { repository, tar, sha256: pinned } = plan.kits[kit];
-  const cached = path.join(cache, tar);
-  let bytes = await readFile(local.get(kit) ?? cached).catch(() => null);
-  if (!local.has(kit) && (!bytes || sha256(bytes) !== pinned)) {
-    const response = await fetch(`https://github.com/${repository}/releases/download/${kit}/${tar}`, { signal: AbortSignal.timeout(180_000) });
-    if (!response.ok) throw new Error(`${kit}: ${response.status} ${response.url}`);
-    bytes = Buffer.from(await response.arrayBuffer());
-    await mkdir(cache, { recursive: true });
-    await writeFile(cached, bytes);
-  }
-  const found = sha256(bytes);
-  if (pinning && pinned) plan.kits[kit].sha256 = found;
-  else if (found !== pinned && !local.has(kit)) {
-    throw new Error(`${kit}: SHA-256 ${found}, pinned ${pinned} (published anew? look at it, then run with --pin)`);
-  }
-  return bytes;
+  const fetched = path.join(root, "target/kits", kit, "kit.tar");
+  return readFile(local.get(kit) ?? fetched).catch(() => {
+    throw new Error(`${kit} is not fetched: run scripts/fetch-kits.sh`);
+  });
 }
 
 function unpack(tar) {
@@ -139,10 +120,10 @@ async function own(folder) {
 }
 
 const kits = new Map();
-for (const [kit, { folder }] of Object.entries(plan.kits)) {
-  kits.set(kit, folder && !local.has(kit) ? await own(folder) : unpack(await release(kit)));
+for (const kit of new Set(Object.values(plan.packs).flatMap((groups) => groups.map((group) => group.kit)))) {
+  const shared = local.has(kit) || existsSync(path.join(root, "assets/kits", `${kit}.pin.json`));
+  kits.set(kit, shared ? unpack(await release(kit)) : await own(path.join("assets/kits", kit)));
 }
-if (pinning) await writeFile(pinFile, `${JSON.stringify(plan, null, 2)}\n`);
 
 const out = path.join(root, "web/battle-kits");
 await mkdir(out, { recursive: true });
