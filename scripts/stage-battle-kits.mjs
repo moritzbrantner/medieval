@@ -4,7 +4,8 @@
 //   node scripts/stage-battle-kits.mjs [--pin] [--from KIT=TAR ...]
 //
 // scripts/battle-kits.json names the kits and lists each pack's scenes. The game's own kit lies in this
-// repository (`folder`, see kits/README.md). The others are asset-tooling releases with their SHA-256.
+// repository (`folder`, see kits/README.md). The others are releases of the
+// repository they name, with their SHA-256.
 // They are rolling: one that was published anew fails here until its pin is moved (--pin). A pack
 // holds the scenes as the kit has them, with `pack.json` naming them. `dropMips` leaves out that many
 // of the largest texture levels: the battle's camera never comes close enough to show them, and they
@@ -16,7 +17,6 @@ import path from "node:path";
 const root = path.resolve(import.meta.dirname, "..");
 const pinFile = path.join(root, "scripts/battle-kits.json");
 const cache = path.join(root, "target/battle-kits");
-const RELEASES = "https://github.com/moritzbrantner/asset-tooling/releases/download";
 const BLOCK = 512;
 
 const plan = JSON.parse(await readFile(pinFile, "utf8"));
@@ -28,11 +28,11 @@ const local = new Map(
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
 async function release(kit) {
-  const { tar, sha256: pinned } = plan.kits[kit];
+  const { repository, tar, sha256: pinned } = plan.kits[kit];
   const cached = path.join(cache, tar);
   let bytes = await readFile(local.get(kit) ?? cached).catch(() => null);
   if (!local.has(kit) && (!bytes || sha256(bytes) !== pinned)) {
-    const response = await fetch(`${RELEASES}/${kit}/${tar}`, { signal: AbortSignal.timeout(180_000) });
+    const response = await fetch(`https://github.com/${repository}/releases/download/${kit}/${tar}`, { signal: AbortSignal.timeout(180_000) });
     if (!response.ok) throw new Error(`${kit}: ${response.status} ${response.url}`);
     bytes = Buffer.from(await response.arrayBuffer());
     await mkdir(cache, { recursive: true });
