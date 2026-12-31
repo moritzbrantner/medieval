@@ -44,7 +44,7 @@ cargo tauri dev
 
 The first line puts the battle's art into `web/battle-kits/`
 ([Battle art](docs/BATTLE-ARCHITECTURE.md#battle-art)): the soldiers from this repository ([`kits/`](kits/README.md)),
-the land and the castle from asset-tooling's pinned releases. A build without it opens no battle.
+the land and the castle from pinned releases that other games use too. A build without it opens no battle.
 
 Validation:
 

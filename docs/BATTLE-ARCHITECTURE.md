@@ -694,7 +694,8 @@ with the current facing on arrival, and the frontage request supplies a width.
 ### Battle art
 
 The soldiers are this repository's own kit ([`kits/`](../kits/README.md)); the land and the castle come from
-[asset-tooling](https://github.com/moritzbrantner/asset-tooling) releases that other games use too. The renderer keeps its own pipelines and reads the kits itself (`art.rs`: a plain tar of glTF
+releases that other games use too, of [asset-tooling](https://github.com/moritzbrantner/asset-tooling) and
+[kit-places](https://github.com/moenarch-games/kit-places). The renderer keeps its own pipelines and reads the kits itself (`art.rs`: a plain tar of glTF
 scenes with KTX2 textures), instead of moving onto `render-engine` like the owner's other games:
 
 - this document gives `medieval-renderer` the battle's GPU work, and the browser acceptance plays it on a
